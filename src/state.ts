@@ -664,6 +664,7 @@ export function clearCanvas() {
     selection.value = null;
     relationOf.value = null;
     currentName.value = null;
+    clearExampleBack();
   });
 }
 
@@ -1039,7 +1040,67 @@ export function deleteTree(id: string) {
   savedTrees.value = savedTrees.value.filter((x) => x.id !== id);
 }
 
+const EXAMPLE_BACK = 'nanotrees:example-back';
+
+export interface ExampleBackEntry {
+  snap: Snapshot;
+  name: string | null;
+  restoreFile?: () => void;
+}
+
+function loadExampleBack(): ExampleBackEntry[] {
+  try {
+    const raw = sessionStorage.getItem(EXAMPLE_BACK);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ExampleBackEntry[];
+    return Array.isArray(parsed) ? parsed.filter((e) => e && e.snap && typeof e.snap.s === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveExampleBack(list: ExampleBackEntry[]) {
+  try {
+    if (!list.length) sessionStorage.removeItem(EXAMPLE_BACK);
+    else sessionStorage.setItem(EXAMPLE_BACK, JSON.stringify(list.map(({ snap, name }) => ({ snap, name }))));
+  } catch {
+    /* quota or disabled */
+  }
+}
+
+export const exampleHistory = signal<ExampleBackEntry[]>(loadExampleBack());
+export const canGoBackFromExample = computed(() => exampleHistory.value.length > 0);
+
+/** Remember the current tree before opening an example so Back can return to it. */
+export function pushExampleBack(restoreFile?: () => void) {
+  const entry: ExampleBackEntry = { snap: snapshot(true), name: currentName.value, restoreFile };
+  const next = [...exampleHistory.value, entry].slice(-20);
+  exampleHistory.value = next;
+  saveExampleBack(next);
+}
+
+/** Return to the tree that was open before an example was loaded. */
+export function goBackFromExample(): boolean {
+  const list = exampleHistory.value;
+  if (!list.length) return false;
+  const prev = list[list.length - 1];
+  const rest = list.slice(0, -1);
+  exampleHistory.value = rest;
+  saveExampleBack(rest);
+  restore(prev.snap);
+  currentName.value = prev.name;
+  prev.restoreFile?.();
+  return true;
+}
+
+export function clearExampleBack() {
+  if (!exampleHistory.value.length) return;
+  exampleHistory.value = [];
+  saveExampleBack([]);
+}
+
 export function openTree(tr: SavedTree) {
+  clearExampleBack();
   restore(tr.snap);
   currentName.value = tr.name;
 }
@@ -1049,11 +1110,13 @@ export function initState(): 'link' | 'autosave' | 'example' {
   const fromLink = readHash();
   let origin: 'link' | 'autosave' | 'example';
   if (fromLink) {
+    clearExampleBack();
     restore(fromLink);
     origin = 'link';
   } else {
     const auto = lsGet<{ snap: Snapshot; name: string | null }>(CURRENT);
-    if (auto?.snap && auto.snap.s.trim()) {
+    const hasContent = !!(auto?.snap && (auto.snap.s.trim() || auto.snap.w?.trees?.some((tr) => (auto.snap.w?.sources?.[tr.src] ?? '').trim())));
+    if (auto?.snap && hasContent) {
       restore(auto.snap);
       currentName.value = auto.name;
       origin = 'autosave';
@@ -1064,24 +1127,33 @@ export function initState(): 'link' | 'autosave' | 'example' {
   }
   const th = lsGet<Theme>('nanotrees:theme');
   if (th) theme.value = th;
+  const writeCurrent = (snap: Snapshot, name: string | null) => {
+    lsSet(CURRENT, { snap, name });
+    // keep "my trees" entry in sync when editing a saved tree
+    if (name) {
+      const i = savedTrees.value.findIndex((x) => x.name === name);
+      if (i >= 0 && JSON.stringify(savedTrees.value[i].snap) !== JSON.stringify(snap)) {
+        const copy = [...savedTrees.value];
+        copy[i] = { ...copy[i], snap, savedAt: Date.now() };
+        savedTrees.value = copy;
+      }
+    }
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   effect(() => {
     const snap = snapshot();
     const name = currentName.value;
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      lsSet(CURRENT, { snap, name });
-      // keep "my trees" entry in sync when editing a saved tree
-      if (name) {
-        const i = savedTrees.value.findIndex((x) => x.name === name);
-        if (i >= 0 && JSON.stringify(savedTrees.value[i].snap) !== JSON.stringify(snap)) {
-          const copy = [...savedTrees.value];
-          copy[i] = { ...copy[i], snap, savedAt: Date.now() };
-          savedTrees.value = copy;
-        }
-      }
-    }, 400);
+    timer = setTimeout(() => writeCurrent(snap, name), 400);
   });
+  if (typeof window !== 'undefined') {
+    const flush = () => {
+      clearTimeout(timer);
+      writeCurrent(snapshot(), currentName.peek());
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+  }
   effect(() => lsSet('nanotrees:theme', theme.value));
   return origin;
 }

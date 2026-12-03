@@ -3,7 +3,8 @@ import { deriveNanosyntax, resolveNSAlgorithm } from './core/nanosyntax';
 import type { LexicalEntry, NSAlgorithm, NSAlgorithmSettings, DerivationResult } from './core/nanosyntax';
 import { askOverride } from './ask';
 import { defaultBuildOptions } from './core/build';
-import { activateTree, activeTree, activeId, canvasLexicon, canvasNanosyntaxOptions, createLexicalTree, createTreeGroup, derivationGroups, effectiveNanosyntaxOptions, fitRequest, focusTreeRequest, lexicalStructureSource, lexicalTreeExpression, lexicalTreeSource, lexicalTreesFor, loadExample, nanosyntaxEnabled, nanosyntaxOwner, otherScenes, prepareLexicalSource, removeTree, scene, setLexicalExpression, setNanosyntaxOptions, setTreeSource, sheetSize, showToast, sources, treeGroups, trees } from './state';
+import { detachFileConnection } from './files';
+import { activateTree, activeTree, activeId, canvasLexicon, canvasNanosyntaxOptions, createLexicalTree, createTreeGroup, derivationGroups, effectiveNanosyntaxOptions, fitRequest, focusTreeRequest, lexicalStructureSource, lexicalTreeExpression, lexicalTreeSource, lexicalTreesFor, loadExample, nanosyntaxEnabled, nanosyntaxOwner, otherScenes, prepareLexicalSource, pushExampleBack, removeTree, scene, setLexicalExpression, setNanosyntaxOptions, setTreeSource, sheetSize, showToast, sources, treeGroups, trees } from './state';
 import type { NanosyntaxOptions, TreeEntry } from './state';
 import type { Example } from './examples';
 
@@ -141,6 +142,7 @@ export async function buildDerivation(forTree = nanosyntaxOwner()) {
 }
 
 export async function loadCanvasExample(example: Example) {
+  pushExampleBack(detachFileConnection());
   loadExample(example);
   if (example.nanosyntax) await buildDerivation(activeTree.value);
   fitRequest.value++;

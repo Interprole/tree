@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
 import type { AArrow, ALabel, ALeaf, ANode, ARef, PosMods } from './core/ast';
-import { POS_NOTE } from './core/build';
+import { buildTree, POS_NOTE } from './core/build';
 import { parse, walkAst } from './core/parser';
 import * as E from './core/edits';
 import type { Edit } from './core/edits';
@@ -114,6 +114,31 @@ export function renameNode(n: DNode, text: string) {
 /** Apply a structural edit and lay the code out around it (line breaks and indentation). */
 function applyTidy(edit: Edit, anchor: number, up: number): Edit {
   const out = tidyEdit(source.value, edit, anchor, up);
+  applyEdit(out);
+  return out;
+}
+
+/** Check whether candidate bracket code parses and builds cleanly; returns the error message or null. */
+function validateSource(next: string, buildOpts = build.value, lexicalTree = !!activeTree.value?.lexical): string | null {
+  const r = parse(next);
+  if (!r.ok) return r.error.message;
+  try {
+    buildTree(r.doc, { ...buildOpts, lexicalTree });
+  } catch (e) {
+    return (e as Error).message || 'Invalid tree structure.';
+  }
+  return null;
+}
+
+/** Apply a structural edit only if the resulting code stays valid; otherwise keep the last valid code. */
+function applyTidyIfValid(edit: Edit, anchor: number, up: number): Edit | null {
+  const src = source.value;
+  const out = tidyEdit(src, edit, anchor, up);
+  const err = validateSource(E.applyChanges(src, out.changes));
+  if (err) {
+    showToast(err);
+    return null;
+  }
   applyEdit(out);
   return out;
 }
@@ -296,10 +321,10 @@ export function clipFromText(text: string): TreeClip | null {
  * on the canvas. Ids defined in the piece get new names where they are taken, so the copy is a
  * constituent of its own, not one more position of the original.
  */
-export function paste(c: TreeClip | null = clip.value, target: DNode | null = selectedNode(), mode: 'daughter' | 'sister' = 'daughter', at?: { x: number; y: number }, slot?:Insertion) {
+export function paste(c: TreeClip | null = clip.value, target: DNode | null = selectedNode(), mode: 'daughter' | 'sister' = 'daughter', at?: { x: number; y: number }, slot?:Insertion): boolean {
   if (!c) {
     showToast('Nothing copied yet: select a node and press Ctrl+C.');
-    return;
+    return false;
   }
   const d = doc.value;
   const groups = [...c.text.matchAll(/;link=([^;\s[\]@#]+)/g)].map((m) => m[1]);
@@ -309,7 +334,7 @@ export function paste(c: TreeClip | null = clip.value, target: DNode | null = se
       const g = cur.src?.kind === 'node' ? cur.src.opts?.link : undefined;
       if (g && groups.includes(g)) {
         showToast('A linked branch cannot be pasted inside a copy of itself.');
-        return;
+        return false;
       }
     }
     // the branch as it is now (it may have changed since it was copied)
@@ -342,18 +367,24 @@ export function paste(c: TreeClip | null = clip.value, target: DNode | null = se
     // a new tree on the canvas
     if (!text.startsWith('[')) {
       showToast('Select a node to paste words into it.');
-      return;
+      return false;
     }
     // the tree being edited has no nodes: the branch becomes this tree
     if (!d?.root && !at && editable.value) {
       const src = source.value;
-      applyEdit({ changes: [{ from: 0, to: src.length, insert: [text, ...arrows, src.trim()].filter(Boolean).join('\n') }] });
-      return;
+      const next = [text, ...arrows, src.trim()].filter(Boolean).join('\n');
+      const err = validateSource(next);
+      if (err) {
+        showToast(err);
+        return false;
+      }
+      applyEdit({ changes: [{ from: 0, to: src.length, insert: next }] });
+      return true;
     }
     addTree([text, ...arrows].join('\n'), at);
-    return;
+    return true;
   }
-  if (!guard(target)) return;
+  if (!guard(target)) return false;
   const src = source.value;
   const changes: E.TextChange[] = [];
   let anchor: number;
@@ -376,8 +407,10 @@ export function paste(c: TreeClip | null = clip.value, target: DNode | null = se
     changes.push({ from: end, to: src.length, insert: '\n' + arrows.join('\n') + '\n' });
   }
   const edit: E.Edit = { changes, select: labelAt !== undefined ? { from: labelAt, to: labelAt } : undefined };
-  const out = applyTidy(edit, anchor, up);
+  const out = applyTidyIfValid(edit, anchor, up);
+  if (!out) return false;
   selectNewNode(out.select?.from, false);
+  return true;
 }
 
 /** The code of a linked branch as it is now, from any tree of the canvas. */
@@ -404,8 +437,12 @@ export function moveNode(n: DNode, target: DNode, mode: 'daughter' | 'sister', c
     return;
   }
   if (copy) {
+    const hadLink = n.src?.kind === 'node' && !!n.src.opts?.link;
     const c = copyNode(n,copy==='linked');
-    if (c) paste(c, nodeByKey(target.key)??target, mode, undefined,slot);
+    if (c) {
+      const ok = paste(c, nodeByKey(target.key)??target, mode, undefined,slot);
+      if (!ok && copy === 'linked' && !hadLink) undo();
+    }
     return;
   }
   const d = doc.value;
@@ -435,8 +472,8 @@ export function moveNode(n: DNode, target: DNode, mode: 'daughter' | 'sister', c
   // positions in the text after the move: the piece starts after the inserted space
   const anchor = E.mapPos(at, [edit.changes[0]]) + 1;
   if (isNode) edit.select = { from: anchor + 1, to: anchor + 1 };
-  const out = applyTidy(edit, anchor, isNode ? 1 : 0);
-  selectNewNode(out.select?.from, false);
+  const out = applyTidyIfValid(edit, anchor, isNode ? 1 : 0);
+  if (out) selectNewNode(out.select?.from, false);
 }
 
 /**
@@ -450,15 +487,20 @@ export function moveToTree(n: DNode, treeId: string, targetKey: string | null, m
   }
   const entry = trees.value.find((e) => e.id === treeId);
   if (!entry || entry.id === activeTree.value.id) return;
+  const hadLink = n.src?.kind === 'node' && !!n.src.opts?.link;
   const prevClip = clip.value;
   const c0 = copyNode(n, copy==='linked', !copy);
   clip.value = prevClip;
   if (!c0) return;
+  const revertLink = () => {
+    if (copy === 'linked' && !hadLink) undo();
+  };
   // in another tree the branch stands on its own
   const c = c0.standalone ? { ...c0, text: c0.standalone.text, ids: c0.standalone.ids, arrows: c0.standalone.arrows } : c0;
   const text = sources.value[entry.srcId] ?? '';
   const r = parse(text);
   if (!r.ok) {
+    revertLink();
     showToast(`Fix the code of ${entry.name} first.`);
     return;
   }
@@ -479,6 +521,7 @@ export function moveToTree(n: DNode, treeId: string, targetKey: string | null, m
   const target = targetKey ? otherTargetSrc(treeId, targetKey) : null;
   if (!r.doc.root || !target) {
     if (r.doc.root) {
+      revertLink();
       showToast(`Drop beside a node for a sister, or below it for a daughter.`);
       return;
     }
@@ -486,6 +529,7 @@ export function moveToTree(n: DNode, treeId: string, targetKey: string | null, m
   } else {
     const ts = mode === 'sister' || target.kind === 'leaf' ? target : target;
     if (mode === 'sister' && ts.kind === 'node' && ts === r.doc.root) {
+      revertLink();
       showToast('The root cannot have sisters.');
       return;
     }
@@ -498,14 +542,28 @@ export function moveToTree(n: DNode, treeId: string, targetKey: string | null, m
     const out = tidyEdit(text, { changes }, at + 1, piece.startsWith('[') ? 1 : 0);
     next = E.applyChanges(text, out.changes);
   }
-  sources.value = { ...sources.value, [entry.srcId]: next };
-  if (copy) return;
+  const destErr = validateSource(next, entry.build, !!entry.lexical);
+  if (destErr) {
+    revertLink();
+    showToast(destErr);
+    return;
+  }
+  if (copy) {
+    sources.value = { ...sources.value, [entry.srcId]: next };
+    return;
+  }
   // what stays behind: a silent copy of what left becomes it; arrows to what left go
   const ref = positionRef(n);
   const d = doc.value!;
   const src = source.value;
   const s = n.src!;
   const after = ref ? E.applyChanges(src, [{ from: ref.span.from, to: ref.span.to, insert: '' }]) : withoutBranch(src, d, s.kind === 'leaf' ? s.fullSpan : s.span);
+  const srcErr = validateSource(after);
+  if (srcErr) {
+    showToast(srcErr);
+    return;
+  }
+  sources.value = { ...sources.value, [entry.srcId]: next };
   const ch = diffChange(src, after);
   if (ch) applyEdit({ changes: [ch] });
   selection.value = null;
@@ -782,7 +840,7 @@ export function completePick(target: DNode) {
     return;
   }
   const e = E.addCopy(doc.value!, t, p.kind === 'daughter' ? { kind: 'daughter', of: placeSrc as ANode } : { kind: 'sister', of: placeSrc });
-  applyTidy(e, E.mapPos(e.changes[0].from, e.changes) + 1, 0);
+  applyTidyIfValid(e, E.mapPos(e.changes[0].from, e.changes) + 1, 0);
 }
 
 export function restructure(n: DNode | null, shape: 'right' | 'left') {

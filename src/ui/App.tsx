@@ -9,20 +9,20 @@ import { examples } from '../examples';
 import { copyText } from '../export';
 import { t } from '../i18n';
 import {
-  activateTree, activeId, addTree, arrowSource, build, error, linkedIds, mobileTab, modal, paneWidths, pick, relationOf, removeTree, renameTree, requestLabelFocus, scene, selection, shareUrl, showToast, sideTab, source, theme, toast, tool, tree, unlinkTree,
+  activateTree, activeId, addTree, arrowSource, build, canGoBackFromExample, error, goBackFromExample, linkedIds, mobileTab, modal, paneWidths, pick, relationOf, removeTree, renameTree, requestLabelFocus, scene, selection, shareUrl, showToast, sideTab, source, theme, toast, tool, tree, unlinkTree,
 } from '../state';
 import { Canvas, canvasApi } from './Canvas';
 import { Seg } from './controls';
 import { Help, MyTrees, Shortcuts } from './Dialogs';
 import { Editor } from './Editor';
 import { ExportDialog } from './ExportDialog';
-import { IAuto, IBook, IChevron, IHelp, IDownload, IEdit, IFolder, IFormat, IKeyboard, ILink, IMoon, IMore, IPlus, IRedo, ISliders, ISun, IUndo, IClose } from './icons';
+import { IAuto, IBack, IBook, IChevron, IHelp, IDownload, IEdit, IFormat, IKeyboard, ILink, IMoon, IMore, IPlus, IRedo, ISave, ISliders, ISun, IUndo, IClose } from './icons';
 import { Inspector } from './Inspector';
 import { NanosyntaxPanel } from './NanosyntaxPanel';
 import { loadCanvasExample } from '../nanosyntax';
 import { TreeAssignmentDialogs } from './TreeAssignmentDialogs';
 import { codeSelection, focusTreeRequest, nanosyntaxEnabled, rightPanelOpen, toggleNanosyntax, treeTargetPick, visibleTrees } from '../state';
-import { autoSaveFile, canWriteFiles, fileHandle, fileName, loadFile, openFromDisk, saveToDisk, unsaved } from '../files';
+import { autoSaveFile, canWriteFiles, ensureFolderAccess, fileHandle, fileName, loadFile, openFromDisk, saveToDisk, unsaved } from '../files';
 import { CustomizePanel } from './CustomizePanel';
 
 function useTheme() {
@@ -344,8 +344,8 @@ function FileMenu() {
   const name = fileName.value;
   return (
     <div class="file-menu menu">
-      <button class="btn ghost" aria-haspopup="true" aria-expanded={open.value} onClick={() => (open.value = !open.value)} title={name ? `File: ${name}${unsaved.value ? ' (unsaved changes)' : ''}` : 'Save to disk, open, my trees'} data-testid="file-menu">
-        <IFolder size={17} /> <span class="hide-md file-label">{name ?? 'File'}</span>
+      <button class="btn ghost" aria-haspopup="true" aria-expanded={open.value} onClick={() => (open.value = !open.value)} title={name ? `Saves: ${name}${unsaved.value ? ' (unsaved changes)' : ''}` : 'Saves: save to disk, open, my trees'} data-testid="file-menu">
+        <ISave size={16} /> <span class="file-label">{name ?? 'Saves'}</span>
         {unsaved.value && <span class="unsaved-dot" title="Unsaved changes" />}
         <IChevron size={14} />
       </button>
@@ -354,14 +354,6 @@ function FileMenu() {
           <button role="menuitem" onClick={run(() => void saveToDisk())}>
             <strong>Save to disk <kbd>Ctrl S</kbd></strong>
             <small>{fileHandle.value ? `Into ${fileHandle.value.name}` : `All trees of the canvas in one ${canWriteFiles() ? 'file' : 'file (downloaded)'}.`}</small>
-          </button>
-          <button role="menuitem" onClick={run(() => void saveToDisk(true))}>
-            <strong>Save as… <kbd>Ctrl Shift S</kbd></strong>
-            <small>A new file.</small>
-          </button>
-          <button role="menuitem" onClick={run(() => void openFromDisk())}>
-            <strong>Open from disk… <kbd>Ctrl O</kbd></strong>
-            <small>A saved .nanotrees file, or bracket code (.txt). You can also drop a file onto the window.</small>
           </button>
           {fileHandle.value && (
             <label class="menu-toggle">
@@ -372,9 +364,25 @@ function FileMenu() {
               </span>
             </label>
           )}
-          <button role="menuitem" onClick={run(() => (modal.value = 'trees'))}>
+          {fileHandle.value && (
+            <button role="menuitem" onClick={run(() => void saveToDisk(true))}>
+              <strong>Save as… <kbd>Ctrl Shift S</kbd></strong>
+              <small>A new file.</small>
+            </button>
+          )}
+          <button role="menuitem" onClick={run(() => void openFromDisk())}>
+            <strong>Open from disk… <kbd>Ctrl O</kbd></strong>
+            <small>A saved .nanotrees file, or bracket code (.txt). You can also drop a file onto the window.</small>
+          </button>
+          <button
+            role="menuitem"
+            onClick={run(() => {
+              void ensureFolderAccess();
+              modal.value = 'trees';
+            })}
+          >
             <strong>{t('myTrees')}…</strong>
-            <small>Trees kept in this browser.</small>
+            <small>Trees in your folder or saved in this browser.</small>
           </button>
         </div>
       )}
@@ -559,6 +567,11 @@ export function App() {
           </div>
         </div>
         <ExamplesMenu />
+        {canGoBackFromExample.value && (
+          <button class="btn ghost back-btn" onClick={() => goBackFromExample()} title="Return to the previous tree" data-testid="example-back">
+            <IBack size={16} /> <span>Back</span>
+          </button>
+        )}
         <button class={`btn ghost nanosyntax-toggle ${nanosyntaxEnabled.value ? 'active' : ''}`} title="Show or hide nanosyntax" data-testid="nanosyntax-toggle" aria-pressed={nanosyntaxEnabled.value} onClick={toggleNanosyntax}>Nanosyntax</button>
         <div class="mode-switch hide-xs" title="Labelling">
           <Seg value={b.mode} onChange={(v) => applyBuild({ mode: v })} options={[

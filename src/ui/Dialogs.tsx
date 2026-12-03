@@ -1,51 +1,238 @@
 import { GUIDE } from './Guide';
 import { useSignal } from '@preact/signals';
+import { defaultBuildOptions } from '../core/build';
+import { approxMeasure, canvasMeasure } from '../core/measure';
+import type { Measure } from '../core/measure';
+import { renderSource } from '../core/pipeline';
+import type { Scene } from '../core/scene';
+import { fontCss, restoreStyle } from '../core/style';
+import {
+  chooseFolder,
+  ensureFolderAccess,
+  fileName,
+  folderHandle,
+  folderLoading,
+  folderName,
+  folderNeedsPermission,
+  folderTrees,
+  openFolderTree,
+  refreshFolder,
+  saveToCurrentFolder,
+} from '../files';
 import { t } from '../i18n';
-import { currentName, deleteTree, modal, openTree, savedTrees, saveTree } from '../state';
+import { primToSvg } from '../render/svg';
+import { currentName, deleteTree, mergeBuild, modal, openTree, savedTrees, saveTree } from '../state';
+import type { Snapshot } from '../state';
 import { Modal } from './controls';
-import { ISave, ITrash } from './icons';
+import { IFolder, IRefresh, ISave, ITrash } from './icons';
+
+interface CachedPreview {
+  scene: Scene | null;
+  primsHtml: string;
+}
+
+const previewCache = new Map<string, CachedPreview>();
+let previewMeasurer: Measure = approxMeasure;
+
+function getPreviewMeasure(): Measure {
+  if (typeof document === 'undefined') return approxMeasure;
+  if (previewMeasurer === approxMeasure) previewMeasurer = canvasMeasure((f) => fontCss(f));
+  return previewMeasurer;
+}
+
+function previewDataFor(snap: Snapshot): CachedPreview {
+  const key = JSON.stringify(snap);
+  const hit = previewCache.get(key);
+  if (hit) return hit;
+
+  let src = snap.s ?? '';
+  let buildOpts = mergeBuild(defaultBuildOptions, snap.b);
+  let styleOpts = restoreStyle(snap.st);
+
+  if (snap.w?.trees?.length) {
+    const active = snap.w.trees.find((e) => e.id === snap.w!.active) ?? snap.w.trees[0];
+    const activeSrc = snap.w.sources?.[active.src] ?? snap.s ?? '';
+    const chosen = activeSrc.trim()
+      ? active
+      : snap.w.trees.find((e) => (snap.w?.sources?.[e.src] ?? '').trim()) ?? active;
+    src = snap.w.sources?.[chosen.src] ?? snap.s ?? '';
+    buildOpts = mergeBuild(defaultBuildOptions, chosen.b ?? snap.b);
+    styleOpts = restoreStyle(chosen.st ?? snap.st);
+  }
+
+  let result: CachedPreview = { scene: null, primsHtml: '' };
+  if (src.trim()) {
+    try {
+      const rendered = renderSource(src, buildOpts, styleOpts, getPreviewMeasure());
+      if (rendered.scene) {
+        result = {
+          scene: rendered.scene,
+          primsHtml: rendered.scene.prims.map(primToSvg).join(''),
+        };
+      }
+    } catch {
+      /* ignore preview errors */
+    }
+  }
+
+  if (previewCache.size > 150) previewCache.clear();
+  previewCache.set(key, result);
+  return result;
+}
+
+function treeCountOf(snap: Snapshot): number {
+  if (!snap.w?.trees?.length) return 1;
+  return snap.w.trees.filter((tr) => !tr.lexical && !tr.derivation).length || snap.w.trees.length;
+}
+
+function TreePreview({ snap }: { snap: Snapshot }) {
+  const { scene, primsHtml } = previewDataFor(snap);
+  if (!scene) {
+    const code = snap.s.replace(/%.*$/gm, '').replace(/\s+/g, ' ').trim();
+    return (
+      <div class="tree-thumb empty" aria-hidden="true">
+        <span>{code ? code.slice(0, 40) : 'Empty'}</span>
+      </div>
+    );
+  }
+  const bg = scene.background === 'transparent' ? '#ffffff' : scene.background;
+  return (
+    <div class="tree-thumb" style={{ background: bg }} aria-hidden="true">
+      <svg viewBox={`0 0 ${scene.width} ${scene.height}`} preserveAspectRatio="xMidYMid meet">
+        <g dangerouslySetInnerHTML={{ __html: primsHtml }} />
+      </svg>
+    </div>
+  );
+}
 
 export function MyTrees() {
   const name = useSignal(currentName.value ?? '');
   const close = () => (modal.value = null);
   const fmt = (ms: number) => new Date(ms).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  const hasWritableFolder = !!(folderHandle.value && !folderNeedsPermission.value);
+
   return (
-    <Modal title={t('myTrees')} onClose={close}>
+    <Modal title={t('myTrees')} onClose={close} wide>
+      <div class="folder-bar" data-testid="folder-bar">
+        <div class="folder-info">
+          <IFolder size={16} />
+          {folderName.value ? (
+            <>
+              <strong class="folder-name">{folderName.value}</strong>
+              {!folderNeedsPermission.value && !folderLoading.value && (
+                <span class="folder-count">{folderTrees.value.length} {folderTrees.value.length === 1 ? 'tree' : 'trees'}</span>
+              )}
+            </>
+          ) : fileName.value ? (
+            <span class="hint">Current file: <strong>{fileName.value}</strong>. Choose its folder to see all saved trees there.</span>
+          ) : (
+            <span class="hint">Choose a folder to see your saved .nanotrees files.</span>
+          )}
+        </div>
+        <div class="folder-actions">
+          {folderHandle.value && !folderNeedsPermission.value && (
+            <button type="button" class="icon-btn small" title="Refresh folder" aria-label="Refresh folder" onClick={() => void refreshFolder()}>
+              <IRefresh size={15} />
+            </button>
+          )}
+          {folderHandle.value && folderNeedsPermission.value && (
+            <button type="button" class="btn primary small" onClick={() => void ensureFolderAccess(true)} data-testid="reconnect-folder">
+              Open {folderName.value}
+            </button>
+          )}
+          <button type="button" class="btn small" onClick={() => void chooseFolder()} data-testid="choose-folder">
+            <IFolder size={15} /> Choose folder…
+          </button>
+        </div>
+      </div>
+
       <form
         class="row"
         onSubmit={(e) => {
           e.preventDefault();
-          saveTree(name.value.trim() || t('untitled'));
+          const target = name.value.trim() || t('untitled');
+          if (hasWritableFolder) void saveToCurrentFolder(target);
+          else saveTree(target);
         }}
       >
         <input class="grow" placeholder={t('treeName')} value={name.value} onInput={(e) => (name.value = (e.target as HTMLInputElement).value)} aria-label={t('treeName')} />
-        <button class="btn primary" type="submit">
+        <button class="btn primary" type="submit" title={hasWritableFolder ? `Save into ${folderName.value}` : 'Save in this browser'}>
           <ISave size={16} /> {t('saveCurrent')}
         </button>
       </form>
-      {savedTrees.value.length === 0 ? (
-        <p class="hint">{t('noTrees')}</p>
+
+      {folderName.value && (
+        <section class="trees-section" data-testid="folder-trees">
+          {folderNeedsPermission.value ? (
+            <p class="hint">Grant access to <strong>{folderName.value}</strong> above to view its trees, or choose another folder.</p>
+          ) : folderLoading.value ? (
+            <p class="hint">Reading trees from {folderName.value}…</p>
+          ) : folderTrees.value.length === 0 ? (
+            <p class="hint">No NanoTrees files found in <strong>{folderName.value}</strong> yet.</p>
+          ) : (
+            <ul class="tree-list tree-grid">
+              {folderTrees.value.map((item) => {
+                const count = treeCountOf(item.snap);
+                return (
+                  <li key={item.id} class={item.name === fileName.value ? 'current' : ''}>
+                    <button
+                      class="open"
+                      onClick={async () => {
+                        if (await openFolderTree(item)) close();
+                      }}
+                    >
+                      <TreePreview snap={item.snap} />
+                      <div class="tree-meta">
+                        <div class="tree-title-row">
+                          <strong>{item.displayName}</strong>
+                          {count > 1 && <span class="tree-count-badge">{count} trees</span>}
+                        </div>
+                        <small>{t('savedAt', { date: fmt(item.savedAt) })}</small>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {savedTrees.value.length > 0 ? (
+        <section class="trees-section" data-testid="browser-trees">
+          {folderName.value && <h4 class="trees-section-title">Saved in this browser</h4>}
+          <ul class="tree-list tree-grid">
+            {savedTrees.value.map((tr) => {
+              const count = treeCountOf(tr.snap);
+              return (
+                <li key={tr.id} class={tr.name === currentName.value ? 'current' : ''}>
+                  <button
+                    class="open"
+                    onClick={() => {
+                      openTree(tr);
+                      close();
+                    }}
+                  >
+                    <TreePreview snap={tr.snap} />
+                    <div class="tree-meta">
+                      <div class="tree-title-row">
+                        <strong>{tr.name}</strong>
+                        {count > 1 && <span class="tree-count-badge">{count} trees</span>}
+                      </div>
+                      <code>{tr.snap.s.replace(/%.*$/gm, '').replace(/\s+/g, ' ').trim().slice(0, 80)}</code>
+                      <small>{t('savedAt', { date: fmt(tr.savedAt) })}</small>
+                    </div>
+                  </button>
+                  <button class="icon-btn danger tree-del" aria-label={t('delete')} title={t('delete')} onClick={() => confirm(t('confirmDelete', { name: tr.name })) && deleteTree(tr.id)}>
+                    <ITrash size={16} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       ) : (
-        <ul class="tree-list">
-          {savedTrees.value.map((tr) => (
-            <li key={tr.id} class={tr.name === currentName.value ? 'current' : ''}>
-              <button
-                class="open"
-                onClick={() => {
-                  openTree(tr);
-                  close();
-                }}
-              >
-                <strong>{tr.name}</strong>
-                <code>{tr.snap.s.replace(/%.*$/gm, '').replace(/\s+/g, ' ').trim().slice(0, 80)}</code>
-                <small>{t('savedAt', { date: fmt(tr.savedAt) })}</small>
-              </button>
-              <button class="icon-btn danger" aria-label={t('delete')} title={t('delete')} onClick={() => confirm(t('confirmDelete', { name: tr.name })) && deleteTree(tr.id)}>
-                <ITrash size={16} />
-              </button>
-            </li>
-          ))}
-        </ul>
+        !folderName.value && <p class="hint">{t('noTrees')}</p>
       )}
     </Modal>
   );

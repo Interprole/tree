@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import { effect } from '@preact/signals';
 import { Annotation, EditorSelection, EditorState, Transaction } from '@codemirror/state';
 import { EditorView, drawSelection, highlightActiveLine, highlightSpecialChars, keymap, lineNumbers, placeholder } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab, redo as cmRedo, undo as cmUndo } from '@codemirror/commands';
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, redo as cmRedo, undo as cmUndo } from '@codemirror/commands';
 import { HighlightStyle, StreamLanguage, bracketMatching, syntaxHighlighting } from '@codemirror/language';
 import type { StringStream } from '@codemirror/language';
 import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
@@ -12,7 +12,7 @@ import { tags } from '@lezer/highlight';
 import { formatCode, setEditorBridge } from '../actions';
 import { MACROS, TEXT_COMMANDS } from '../core/richtext';
 import { t } from '../i18n';
-import { activeTree, error, parsed, selection, source, tree } from '../state';
+import { activeTree, error, parsed, selection, source, sources, tree } from '../state';
 
 /* ------------------------------------------------------------ highlighting */
 
@@ -226,10 +226,69 @@ function nodeAt(pos: number): string | null {
   return best?.key ?? null;
 }
 
+const HISTORY_KEY = 'nanotrees:history';
+const HISTORY_FIELDS = { history: historyField };
+
+interface StoredHistory {
+  bySrc: Record<string, unknown>;
+  active?: unknown;
+}
+
+function loadStoredHistory(): StoredHistory {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    if (!raw) return { bySrc: {} };
+    const parsed = JSON.parse(raw) as Partial<StoredHistory>;
+    return {
+      bySrc: parsed && typeof parsed.bySrc === 'object' && parsed.bySrc ? parsed.bySrc : {},
+      active: parsed?.active,
+    };
+  } catch {
+    return { bySrc: {} };
+  }
+}
+
 export function Editor() {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let view: EditorView;
+    const stored = loadStoredHistory();
+    let saveTimer: ReturnType<typeof setTimeout> | undefined;
+    // every code of the canvas keeps its own editor state (and undo history); linked copies share one
+    const states = new Map<string, EditorState>();
+    let shownSrc = activeTree.peek().srcId;
+
+    const persistHistory = () => {
+      if (!view) return;
+      states.set(shownSrc, view.state);
+      const liveIds = new Set(Object.keys(sources.peek()));
+      liveIds.add(shownSrc);
+      const bySrc: Record<string, unknown> = {};
+      for (const [id, st] of states) {
+        if (liveIds.has(id)) bySrc[id] = st.toJSON(HISTORY_FIELDS);
+      }
+      const activeJson = view.state.toJSON(HISTORY_FIELDS);
+      const payload = JSON.stringify({ bySrc, active: activeJson });
+      try {
+        if (payload.length > 1_500_000) {
+          localStorage.setItem(HISTORY_KEY, JSON.stringify({ bySrc: { [shownSrc]: activeJson }, active: activeJson }));
+        } else {
+          localStorage.setItem(HISTORY_KEY, payload);
+        }
+      } catch {
+        try {
+          localStorage.setItem(HISTORY_KEY, JSON.stringify({ bySrc: { [shownSrc]: activeJson }, active: activeJson }));
+        } catch {
+          /* quota or disabled */
+        }
+      }
+    };
+
+    const schedulePersist = () => {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(persistHistory, 250);
+    };
+
     const extensions = [
       lineNumbers(),
       highlightSpecialChars(),
@@ -250,17 +309,39 @@ export function Editor() {
         if (u.docChanged && !u.transactions.some((tr) => tr.annotation(External))) {
           source.value = u.state.doc.toString();
         }
+        if (u.docChanged || u.transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'))) {
+          schedulePersist();
+        }
         if (u.selectionSet && u.transactions.some((tr) => tr.isUserEvent('select') || tr.isUserEvent('input'))) {
           const key = nodeAt(u.state.selection.main.head);
           if (key && view.hasFocus) selection.value = { kind: 'node', key };
         }
       }),
     ];
-    const make = (doc: string) => EditorState.create({ doc, extensions });
-    view = new EditorView({ parent: host.current!, state: make(source.value) });
-    // every code of the canvas keeps its own editor state (and undo history); linked copies share one
-    const states = new Map<string, EditorState>();
-    let shownSrc = activeTree.peek().srcId;
+    const tryFromJson = (json: unknown, doc: string): EditorState | null => {
+      if (!json || typeof json !== 'object') return null;
+      try {
+        const st = EditorState.fromJSON(json, { extensions }, HISTORY_FIELDS);
+        return st.doc.toString() === doc ? st : null;
+      } catch {
+        return null;
+      }
+    };
+    const make = (srcId: string, doc: string, allowActiveFallback = false) =>
+      tryFromJson(stored.bySrc[srcId], doc) ??
+      (allowActiveFallback ? tryFromJson(stored.active, doc) : null) ??
+      EditorState.create({ doc, extensions });
+
+    view = new EditorView({ parent: host.current!, state: make(shownSrc, source.value, true) });
+    states.set(shownSrc, view.state);
+
+    const flushHistory = () => {
+      clearTimeout(saveTimer);
+      persistHistory();
+    };
+    window.addEventListener('pagehide', flushHistory);
+    window.addEventListener('beforeunload', flushHistory);
+
     const stopSync = effect(() => {
       const src = activeTree.value.srcId;
       const s = source.value;
@@ -268,7 +349,8 @@ export function Editor() {
         states.set(shownSrc, view.state);
         shownSrc = src;
         const saved = states.get(src);
-        view.setState(saved && saved.doc.toString() === s ? saved : make(s));
+        view.setState(saved && saved.doc.toString() === s ? saved : make(src, s));
+        schedulePersist();
         return;
       }
       // external changes (examples, links, my trees) → editor
@@ -318,6 +400,9 @@ export function Editor() {
       },
     });
     return () => {
+      clearTimeout(saveTimer);
+      window.removeEventListener('pagehide', flushHistory);
+      window.removeEventListener('beforeunload', flushHistory);
       stopSync();
       stopDiag();
       setEditorBridge(null);

@@ -139,7 +139,7 @@ const en = {
   saveCurrent: 'Save current tree',
   treeName: 'Name',
   open: 'Open',
-  noTrees: 'No saved trees yet. Your current canvas is saved automatically in this browser; use File → Save to disk to keep it in a file.',
+  noTrees: 'No saved trees yet. Your current canvas is saved automatically in this browser; choose a folder above or use Saves → Save to disk to keep it in a file.',
   savedAt: 'saved {date}',
   confirmDelete: 'Delete “{name}”?',
   untitled: 'Untitled tree',
