@@ -11,6 +11,7 @@ import type { Snapshot } from './state';
 const EXT = '.nanotrees';
 const FILE_RE = /\.(nanotrees|json|tree|txt)$/i;
 const STRIP_EXT_RE = /\.(nanotrees|json|txt|tree)$/i;
+const RECENT_FILES_LS = 'nanotrees:recent-files';
 
 interface FileFormat {
   app: 'NanoTrees';
@@ -26,6 +27,7 @@ type PermissionStateValue = 'granted' | 'denied' | 'prompt';
 interface HandleWithPermission {
   queryPermission?: (o?: { mode?: PermissionMode }) => Promise<PermissionStateValue>;
   requestPermission?: (o?: { mode?: PermissionMode }) => Promise<PermissionStateValue>;
+  isSameEntry?: (other: HandleWithPermission) => Promise<boolean>;
 }
 
 export type FileHandle = FileSystemFileHandle & HandleWithPermission;
@@ -79,6 +81,9 @@ export const folderNeedsPermission = signal(false);
 export const folderLoading = signal(false);
 export const folderTrees = signal<FolderTreeItem[]>([]);
 
+/** recently saved/opened/added disk files (works even in Downloads/Desktop/Documents where Chrome blocks folder access) */
+export const diskTrees = signal<FolderTreeItem[]>(loadRecentFromLs());
+
 const current = () => JSON.stringify(snapshot(true));
 export const unsaved = computed(() => fileName.value !== null && savedJson.value !== current());
 
@@ -109,6 +114,7 @@ async function write(handle: FileHandle, text: string) {
 const DB_NAME = 'nanotrees-fs';
 const STORE_NAME = 'handles';
 const FOLDER_KEY = 'folder';
+const RECENT_KEY = 'recent-files';
 
 function openHandleDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -142,22 +148,95 @@ async function idbGet<T>(key: string): Promise<T | null> {
   });
 }
 
-async function idbSet(key: string, value: unknown): Promise<void> {
+async function idbSet(key: string, value: unknown): Promise<boolean> {
   const db = await openHandleDb();
-  if (!db) return;
+  if (!db) return false;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).put(value, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
     } catch {
-      resolve();
+      resolve(false);
     }
   });
 }
 
-/* ------------------------------------------------------------ folder browsing */
+function loadRecentFromLs(): FolderTreeItem[] {
+  try {
+    const raw = localStorage.getItem(RECENT_FILES_LS);
+    if (!raw) return [];
+    const list = JSON.parse(raw) as FolderTreeItem[];
+    return Array.isArray(list) ? list.filter((item) => item && typeof item.name === 'string' && item.snap && typeof item.snap.s === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentToLs(list: FolderTreeItem[]) {
+  try {
+    const serializable = list.slice(0, 40).map(({ id, name, displayName, savedAt, snap, kind }) => ({ id, name, displayName, savedAt, snap, kind }));
+    const raw = JSON.stringify(serializable);
+    if (raw.length < 1_500_000) localStorage.setItem(RECENT_FILES_LS, raw);
+  } catch {
+    /* quota or disabled */
+  }
+}
+
+async function persistRecent(list: FolderTreeItem[]) {
+  saveRecentToLs(list);
+  const stored = list.slice(0, 40).map(({ id, name, displayName, savedAt, snap, kind, handle }) => ({ id, name, displayName, savedAt, snap, kind, ...(handle ? { handle } : {}) }));
+  const ok = await idbSet(RECENT_KEY, stored);
+  if (!ok) {
+    // Fallback if handles are non-cloneable (e.g. test mocks)
+    await idbSet(RECENT_KEY, stored.map(({ handle: _h, ...rest }) => rest));
+  }
+}
+
+async function rememberDiskTree(entry: { name: string; savedAt: number; snap: Snapshot; kind: 'canvas' | 'code'; handle?: FileHandle }) {
+  const prev = diskTrees.peek();
+  let matchIdx = -1;
+  for (let i = 0; i < prev.length; i++) {
+    const item = prev[i];
+    if (entry.handle && item.handle && typeof entry.handle.isSameEntry === 'function') {
+      try {
+        if (await entry.handle.isSameEntry(item.handle)) {
+          matchIdx = i;
+          break;
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    if (item.name === entry.name) {
+      matchIdx = i;
+      break;
+    }
+  }
+  const existing = matchIdx >= 0 ? prev[matchIdx] : null;
+  const item: FolderTreeItem = {
+    id: existing?.id ?? 'f_' + Math.random().toString(36).slice(2, 10),
+    name: entry.name,
+    displayName: entry.name.replace(STRIP_EXT_RE, ''),
+    savedAt: entry.savedAt,
+    snap: entry.snap,
+    kind: entry.kind,
+    handle: entry.handle ?? existing?.handle,
+  };
+  const next = [item, ...prev.filter((_, i) => i !== matchIdx)].slice(0, 40);
+  diskTrees.value = next;
+  void persistRecent(next);
+}
+
+/** Remove an entry from the recent disk files list (does not delete the file on disk). */
+export function removeDiskTree(id: string) {
+  const next = diskTrees.value.filter((x) => x.id !== id);
+  diskTrees.value = next;
+  void persistRecent(next);
+}
+
+/* ------------------------------------------------------------ folder & files browsing */
 
 async function checkPermission(handle: HandleWithPermission, mode: PermissionMode): Promise<PermissionStateValue> {
   if (typeof handle.queryPermission !== 'function') return 'granted';
@@ -177,8 +256,13 @@ async function askPermission(handle: HandleWithPermission, mode: PermissionMode)
   }
 }
 
-/** Restore the previously selected folder handle on startup (without prompting). */
+/** Restore the previously selected folder handle and recent file handles on startup (without prompting). */
 export async function initSavedFolder(): Promise<void> {
+  const savedRecent = await idbGet<FolderTreeItem[]>(RECENT_KEY);
+  if (Array.isArray(savedRecent) && savedRecent.length) {
+    const valid = savedRecent.filter((item) => item && typeof item.name === 'string' && item.snap && typeof item.snap.s === 'string');
+    if (valid.length) diskTrees.value = valid;
+  }
   if (!canPickFolder()) return;
   const saved = await idbGet<DirHandle>(FOLDER_KEY);
   if (!saved || saved.kind !== 'directory') return;
@@ -207,8 +291,7 @@ export async function ensureFolderAccess(request = true): Promise<boolean> {
     folderNeedsPermission.value = true;
     return false;
   }
-  let perm = await askPermission(h, 'readwrite');
-  if (perm !== 'granted') perm = await askPermission(h, 'read');
+  const perm = await askPermission(h, 'read');
   if (perm === 'granted') {
     folderNeedsPermission.value = false;
     await refreshFolder();
@@ -267,6 +350,18 @@ function chooseFolderFallback(): Promise<File[] | null> {
   });
 }
 
+function chooseFilesMultiple(): Promise<File[] | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.accept = `${EXT},.json,.txt,.tree,application/json,text/plain`;
+    input.onchange = () => resolve(input.files ? Array.from(input.files) : null);
+    input.oncancel = () => resolve(null);
+    input.click();
+  });
+}
+
 /** Pick a folder on disk to browse saved trees from. */
 export async function chooseFolder(): Promise<boolean> {
   try {
@@ -275,7 +370,7 @@ export async function chooseFolder(): Promise<boolean> {
       const startIn = folderHandle.value ?? fileHandle.value ?? undefined;
       let h: DirHandle;
       try {
-        h = await p.showDirectoryPicker({ id: 'nanotrees-folder', mode: 'readwrite', ...(startIn ? { startIn } : {}) });
+        h = await p.showDirectoryPicker({ id: 'nanotrees-folder', mode: 'read', ...(startIn ? { startIn } : {}) });
       } catch (err) {
         if (isAbort(err)) return false;
         h = await p.showDirectoryPicker();
@@ -331,15 +426,102 @@ export async function chooseFolder(): Promise<boolean> {
   }
 }
 
-/** Open one of the trees listed from the current folder. */
+/**
+ * Pick one or more saved tree files from any location (works even in Downloads, Desktop, or
+ * Documents where Chromium blocks opening the entire directory).
+ */
+export async function addDiskFiles(): Promise<number> {
+  try {
+    const p = picker();
+    if (p.showOpenFilePicker) {
+      const types = [...TYPES, { description: 'Bracket code', accept: { 'text/plain': ['.txt', '.tree'] } }];
+      const startIn = folderHandle.value ?? fileHandle.value ?? undefined;
+      let handles: FileHandle[];
+      try {
+        handles = await p.showOpenFilePicker({ types, multiple: true, ...(startIn ? { startIn } : {}) });
+      } catch (err) {
+        if (isAbort(err) || !startIn) throw err;
+        handles = await p.showOpenFilePicker({ types, multiple: true });
+      }
+      let added = 0;
+      for (const h of handles) {
+        try {
+          const file = await h.getFile();
+          const text = await file.text();
+          const parsed = parseFileText(text);
+          if (!parsed) continue;
+          await rememberDiskTree({
+            name: file.name,
+            savedAt: file.lastModified || Date.now(),
+            snap: parsed.snap,
+            kind: parsed.kind,
+            handle: h,
+          });
+          added++;
+        } catch {
+          /* skip unreadable */
+        }
+      }
+      if (added) showToast(`Added ${added} ${added === 1 ? 'tree' : 'trees'} to My trees`);
+      else if (handles.length) showToast('Selected files are not NanoTrees files or bracket code.');
+      return added;
+    }
+    const files = await chooseFilesMultiple();
+    if (!files?.length) return 0;
+    let added = 0;
+    for (const file of files) {
+      try {
+        const text = await file.text();
+        const parsed = parseFileText(text);
+        if (!parsed) continue;
+        await rememberDiskTree({
+          name: file.name,
+          savedAt: file.lastModified || Date.now(),
+          snap: parsed.snap,
+          kind: parsed.kind,
+        });
+        added++;
+      } catch {
+        /* skip */
+      }
+    }
+    if (added) showToast(`Added ${added} ${added === 1 ? 'tree' : 'trees'} to My trees`);
+    else showToast('Selected files are not NanoTrees files or bracket code.');
+    return added;
+  } catch (e) {
+    if (!isAbort(e)) showToast(`Could not add files: ${(e as Error).message ?? e}`);
+    return 0;
+  }
+}
+
+/** Open one of the trees listed from the current folder or recent disk files. */
 export async function openFolderTree(item: FolderTreeItem): Promise<boolean> {
   if (unsaved.value && !confirm(`${fileName.value} has unsaved changes. Open another file anyway?`)) return false;
   try {
-    const file = item.handle ? await item.handle.getFile() : item.file;
-    if (!file) return false;
-    const ok = await loadFile(file);
-    if (!ok) return false;
-    fileHandle.value = item.handle && ok === 'canvas' && item.name.endsWith(EXT) ? item.handle : null;
+    if (item.handle) {
+      let perm = await checkPermission(item.handle, 'read');
+      if (perm !== 'granted') perm = await askPermission(item.handle, 'readwrite');
+      if (perm !== 'granted') perm = await askPermission(item.handle, 'read');
+      if (perm === 'granted') {
+        const file = await item.handle.getFile();
+        const ok = await loadFile(file, item.handle);
+        if (!ok) return false;
+        fileHandle.value = ok === 'canvas' && item.name.endsWith(EXT) ? item.handle : null;
+        return true;
+      }
+    }
+    if (item.file) {
+      const ok = await loadFile(item.file);
+      return !!ok;
+    }
+    // Fallback to stored snapshot if file handle isn't accessible
+    clearExampleBack();
+    restore(item.snap);
+    fileHandle.value = null;
+    fileName.value = item.name;
+    currentName.value = item.displayName;
+    savedJson.value = item.kind === 'canvas' ? current() : null;
+    showToast(`Opened ${item.name}`);
     return true;
   } catch (e) {
     showToast(`Could not open ${item.name}: ${(e as Error).message ?? e}`);
@@ -359,13 +541,15 @@ export async function saveToCurrentFolder(name: string): Promise<boolean> {
       return false;
     }
     const targetName = sanitizeFileName(name);
-    const json = current();
+    const snap = snapshot(true);
+    const json = JSON.stringify(snap);
     const h = await dir.getFileHandle(targetName, { create: true });
     await write(h, fileText());
     fileHandle.value = h;
     fileName.value = h.name;
     currentName.value = h.name.replace(STRIP_EXT_RE, '');
     savedJson.value = json;
+    void rememberDiskTree({ name: h.name, savedAt: Date.now(), snap, kind: 'canvas', handle: h });
     showToast(`Saved to ${h.name}`);
     void refreshFolder();
     return true;
@@ -402,8 +586,9 @@ export function detachFileConnection(): () => void {
 
 /** Save to disk: into the connected file, or a new one (saveAs, or nothing connected yet). */
 export async function saveToDisk(saveAs = false) {
+  const snap = snapshot(true);
   const text = fileText();
-  const json = current();
+  const json = JSON.stringify(snap);
   try {
     const p = picker();
     if (p.showSaveFilePicker) {
@@ -420,11 +605,13 @@ export async function saveToDisk(saveAs = false) {
       await write(h, text);
       fileHandle.value = h;
       fileName.value = h.name;
+      void rememberDiskTree({ name: h.name, savedAt: Date.now(), snap, kind: 'canvas', handle: h });
       if (folderHandle.value && !folderNeedsPermission.value) void refreshFolder();
     } else {
       const name = suggestedName();
       download(text, name);
       fileName.value = name;
+      void rememberDiskTree({ name, savedAt: Date.now(), snap, kind: 'canvas' });
     }
     savedJson.value = json;
     showToast(`Saved to ${fileName.value}`);
@@ -450,7 +637,7 @@ export async function openFromDisk() {
       }
       const [h] = picked;
       if (!h) return;
-      const ok = await loadFile(await h.getFile());
+      const ok = await loadFile(await h.getFile(), h);
       // only a saved canvas is written back into its file
       fileHandle.value = ok === 'canvas' && h.name.endsWith(EXT) ? h : null;
       return;
@@ -474,20 +661,22 @@ function chooseFile(): Promise<File | null> {
 }
 
 /** Read a file into the canvas. Returns what it was. */
-export async function loadFile(file: File): Promise<'canvas' | 'code' | null> {
+export async function loadFile(file: File, handle?: FileHandle): Promise<'canvas' | 'code' | null> {
   const text = await file.text();
-  const kind = loadText(text);
-  if (!kind) {
+  const parsed = parseFileText(text);
+  if (!parsed) {
     showToast(`${file.name} is not a NanoTrees file or bracket code.`);
     return null;
   }
   clearExampleBack();
+  restore(parsed.snap);
   fileHandle.value = null;
   fileName.value = file.name;
   currentName.value = file.name.replace(STRIP_EXT_RE, '');
-  savedJson.value = kind === 'canvas' ? current() : null;
+  savedJson.value = parsed.kind === 'canvas' ? current() : null;
+  void rememberDiskTree({ name: file.name, savedAt: file.lastModified || Date.now(), snap: parsed.snap, kind: parsed.kind, handle });
   showToast(`Opened ${file.name}`);
-  return kind;
+  return parsed.kind;
 }
 
 /** Parse a saved canvas (JSON) or bracket code without mutating the current canvas. */
@@ -536,9 +725,11 @@ effect(() => {
     const h = fileHandle.peek();
     if (!h) return;
     try {
-      const json = current();
+      const snap = snapshot(true);
+      const json = JSON.stringify(snap);
       await write(h, fileText());
       savedJson.value = json;
+      void rememberDiskTree({ name: h.name, savedAt: Date.now(), snap, kind: 'canvas', handle: h });
       if (folderHandle.peek() && !folderNeedsPermission.peek()) void refreshFolder();
     } catch (e) {
       autoSaveFile.value = false;

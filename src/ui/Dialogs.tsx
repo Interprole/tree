@@ -7,7 +7,10 @@ import { renderSource } from '../core/pipeline';
 import type { Scene } from '../core/scene';
 import { fontCss, restoreStyle } from '../core/style';
 import {
+  addDiskFiles,
+  canPickFolder,
   chooseFolder,
+  diskTrees,
   ensureFolderAccess,
   fileName,
   folderHandle,
@@ -17,6 +20,7 @@ import {
   folderTrees,
   openFolderTree,
   refreshFolder,
+  removeDiskTree,
   saveToCurrentFolder,
 } from '../files';
 import { t } from '../i18n';
@@ -24,7 +28,7 @@ import { primToSvg } from '../render/svg';
 import { currentName, deleteTree, mergeBuild, modal, openTree, savedTrees, saveTree } from '../state';
 import type { Snapshot } from '../state';
 import { Modal } from './controls';
-import { IFolder, IRefresh, ISave, ITrash } from './icons';
+import { IClose, IFolder, IPlus, IRefresh, ISave, ITrash } from './icons';
 
 interface CachedPreview {
   scene: Scene | null;
@@ -110,6 +114,9 @@ export function MyTrees() {
   const close = () => (modal.value = null);
   const fmt = (ms: number) => new Date(ms).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
   const hasWritableFolder = !!(folderHandle.value && !folderNeedsPermission.value);
+  const folderNames = new Set(folderName.value && !folderNeedsPermission.value ? folderTrees.value.map((x) => x.name) : []);
+  const extraDiskTrees = diskTrees.value.filter((item) => !folderNames.has(item.name));
+  const hasAnySection = !!(folderName.value || extraDiskTrees.length || savedTrees.value.length);
 
   return (
     <Modal title={t('myTrees')} onClose={close} wide>
@@ -123,10 +130,10 @@ export function MyTrees() {
                 <span class="folder-count">{folderTrees.value.length} {folderTrees.value.length === 1 ? 'tree' : 'trees'}</span>
               )}
             </>
-          ) : fileName.value ? (
-            <span class="hint">Current file: <strong>{fileName.value}</strong>. Choose its folder to see all saved trees there.</span>
           ) : (
-            <span class="hint">Choose a folder to see your saved .nanotrees files.</span>
+            <span class="hint">
+              Choose a subfolder for your trees, or use <strong>Add files…</strong> for Downloads / Desktop / Documents.
+            </span>
           )}
         </div>
         <div class="folder-actions">
@@ -140,7 +147,22 @@ export function MyTrees() {
               Open {folderName.value}
             </button>
           )}
-          <button type="button" class="btn small" onClick={() => void chooseFolder()} data-testid="choose-folder">
+          <button
+            type="button"
+            class="btn small"
+            onClick={() => void addDiskFiles()}
+            title="Select one or more .nanotrees files from any folder (including Downloads, Desktop, Documents)"
+            data-testid="add-files"
+          >
+            <IPlus size={15} /> Add files…
+          </button>
+          <button
+            type="button"
+            class="btn small"
+            onClick={() => void chooseFolder()}
+            title={canPickFolder() ? 'Choose a folder (note: browsers block root Downloads/Desktop/Documents — use a subfolder)' : 'Choose a folder'}
+            data-testid="choose-folder"
+          >
             <IFolder size={15} /> Choose folder…
           </button>
         </div>
@@ -163,6 +185,7 @@ export function MyTrees() {
 
       {folderName.value && (
         <section class="trees-section" data-testid="folder-trees">
+          <h4 class="trees-section-title">Folder: {folderName.value}</h4>
           {folderNeedsPermission.value ? (
             <p class="hint">Grant access to <strong>{folderName.value}</strong> above to view its trees, or choose another folder.</p>
           ) : folderLoading.value ? (
@@ -198,9 +221,47 @@ export function MyTrees() {
         </section>
       )}
 
-      {savedTrees.value.length > 0 ? (
+      {extraDiskTrees.length > 0 && (
+        <section class="trees-section" data-testid="disk-trees">
+          <h4 class="trees-section-title">Saved files</h4>
+          <ul class="tree-list tree-grid">
+            {extraDiskTrees.map((item) => {
+              const count = treeCountOf(item.snap);
+              return (
+                <li key={item.id} class={item.name === fileName.value ? 'current' : ''}>
+                  <button
+                    class="open"
+                    onClick={async () => {
+                      if (await openFolderTree(item)) close();
+                    }}
+                  >
+                    <TreePreview snap={item.snap} />
+                    <div class="tree-meta">
+                      <div class="tree-title-row">
+                        <strong>{item.displayName}</strong>
+                        {count > 1 && <span class="tree-count-badge">{count} trees</span>}
+                      </div>
+                      <small>{t('savedAt', { date: fmt(item.savedAt) })}</small>
+                    </div>
+                  </button>
+                  <button
+                    class="icon-btn small tree-del"
+                    aria-label={`Remove ${item.displayName} from list`}
+                    title="Remove from list (keeps the file on disk)"
+                    onClick={() => removeDiskTree(item.id)}
+                  >
+                    <IClose size={14} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {savedTrees.value.length > 0 && (
         <section class="trees-section" data-testid="browser-trees">
-          {folderName.value && <h4 class="trees-section-title">Saved in this browser</h4>}
+          {(folderName.value || extraDiskTrees.length > 0) && <h4 class="trees-section-title">Saved in this browser</h4>}
           <ul class="tree-list tree-grid">
             {savedTrees.value.map((tr) => {
               const count = treeCountOf(tr.snap);
@@ -231,9 +292,9 @@ export function MyTrees() {
             })}
           </ul>
         </section>
-      ) : (
-        !folderName.value && <p class="hint">{t('noTrees')}</p>
       )}
+
+      {!hasAnySection && <p class="hint">{t('noTrees')}</p>}
     </Modal>
   );
 }

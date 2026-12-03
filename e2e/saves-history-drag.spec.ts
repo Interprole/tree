@@ -255,3 +255,55 @@ test('invalid drag-and-drop keeps both the last valid tree and the last valid co
   await expect(page.locator('.status.error')).toHaveCount(0);
   await expect.poll(() => code(page)).toBe(validCode);
 });
+
+test('My trees automatically lists files saved to disk and supports Add files… from restricted folders', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.clear();
+    const saved: Record<string, string> = {};
+    const w = window as unknown as Record<string, unknown>;
+    const makeHandle = (name: string, getText: () => string) => ({
+      kind: 'file',
+      name,
+      queryPermission: async () => 'granted',
+      requestPermission: async () => 'granted',
+      getFile: async () => new File([getText()], name, { type: 'application/json', lastModified: Date.now() }),
+      createWritable: async () => ({
+        write: async (t: string) => {
+          saved[name] = t;
+        },
+        close: async () => undefined,
+      }),
+    });
+    w.showSaveFilePicker = async (o: { suggestedName?: string }) => {
+      const name = o.suggestedName ?? 'trees.nanotrees';
+      return makeHandle(name, () => saved[name] ?? '');
+    };
+    w.showOpenFilePicker = async () => [
+      makeHandle(
+        'from-downloads.nanotrees',
+        () => JSON.stringify({ app: 'NanoTrees', version: 1, savedAt: '2026-01-01T00:00:00Z', canvas: { s: '[CP [DP who] [C′ left]]' } }),
+      ),
+    ];
+  });
+
+  await page.goto('./');
+  await setCode(page, '[S [NP Bob] [VP jumps]]');
+  await page.keyboard.press('ControlOrMeta+s');
+
+  // Open My trees without picking any folder: the saved file is already listed with a preview!
+  await page.getByTestId('file-menu').click();
+  await page.getByRole('menuitem', { name: /My trees/ }).click();
+  const diskSection = page.getByTestId('disk-trees');
+  await expect(diskSection).toContainText('trees');
+  await expect(diskSection.locator('.tree-thumb svg')).toHaveCount(1);
+
+  // Add files… lets users pick files even from Downloads/Desktop/Documents
+  await page.getByTestId('add-files').click();
+  await expect(diskSection).toContainText('from-downloads');
+  await expect(diskSection.locator('.tree-thumb svg')).toHaveCount(2);
+
+  // Clicking the added file opens it on the canvas
+  await diskSection.locator('.open', { hasText: 'from-downloads' }).click();
+  await showCode(page);
+  await expect(page.locator('.cm-content')).toContainText('[CP [DP who] [C′ left]]');
+});
