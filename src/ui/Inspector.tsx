@@ -374,6 +374,54 @@ function NodePanel({ n }: { n: DNode }) {
             onCommit={(v) => A.setPronounceAs(n, v.trim() ? v : null)}
           />
         )}
+        {(() => {
+          const headTarget = n.headParts && n.headParts.length > 1 ? n : n.kind === 'leaf' && n.parents[0]?.headParts && n.parents[0].headParts.length > 1 ? n.parents[0] : null;
+          if (!headTarget?.headParts) return null;
+          const parts = headTarget.headParts;
+          const keys = parts.map((p) => p.key);
+          const headDisabled = !headTarget.src || !editable.value;
+          const move = (i: number, delta: number) => {
+            const j = i + delta;
+            if (j < 0 || j >= keys.length) return;
+            const next = [...keys];
+            [next[i], next[j]] = [next[j], next[i]];
+            A.setHeadOrder(headTarget, next);
+          };
+          return (
+            <div class="head-order" data-testid="head-order">
+              <div class="head-order-head">
+                <span class="end-lbl">Head order</span>
+                <span class="chip">{parts.map((p) => p.label).join('+')}</span>
+              </div>
+              <div class="head-order-list">
+                {parts.map((p, i) => (
+                  <div key={p.key} class="head-order-item">
+                    <span class="head-order-label">
+                      <strong>{p.label}</strong>
+                      {p.words.length > 0 && <small>{p.words.join(' ')}</small>}
+                    </span>
+                    <button class="btn small" disabled={headDisabled || i === 0} aria-label={`Move ${p.label} left`} title="Move left" onClick={() => move(i, -1)}>
+                      ←
+                    </button>
+                    <button class="btn small" disabled={headDisabled || i === parts.length - 1} aria-label={`Move ${p.label} right`} title="Move right" onClick={() => move(i, 1)}>
+                      →
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div class="row wrap">
+                <button class="btn small" disabled={headDisabled} onClick={() => A.setHeadOrder(headTarget, [...keys].reverse())}>
+                  ⇄ Reverse order
+                </button>
+                {headTarget.headOrderCustom && (
+                  <button class="btn small" disabled={headDisabled} onClick={() => A.setHeadOrder(headTarget, null)}>
+                    ↺ Merge order
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </Group>
 
       <Group title="Features and meaning">

@@ -121,7 +121,7 @@ Head movement can be written equivalently as:
 #v -> #t
 ```
 
-Both target the head #t: the source is struck out, the target displays V+T and sing+-s. This equivalence requires suitable head endpoints, not phrasal chain positions. `plain` makes an arrow purely graphical and prevents the arrow line from encoding movement. Several head-movement steps accumulate; ∅ is omitted from combined expressions.
+Both target the head #t: the source is struck out, the target displays V+T and sing+-s. This equivalence requires suitable head endpoints, not phrasal chain positions. `plain` makes an arrow purely graphical and prevents the arrow line from encoding movement. Several head-movement steps accumulate in mirror merge order by default (for `Z > X > Y`, the landing head shows `Y+X+Z`); select the landing head and use **Edit → Movement → Head order** to reorder it (stored as `;headorder=y,x,z`). ∅ is omitted from combined expressions.
 
 The arrow tool draws a plain arrow: click the source, then target. In **Edit → Meaning**, Movement converts suitable same-category constituents to chain positions or different heads to head movement. Its structural meaning, endpoints, bend points and labels are in Edit. Its colour, width, pattern and arrowheads are in Customize.
 
@@ -241,6 +241,7 @@ Click a **tree line itself** to customize its colour, thickness, pattern and ext
 | `;spread=30` | Extra spacing between daughters. |
 | `;sem=blue` | Node meaning colour. |
 | `;copyspell=hide` | Hide matching pronunciation on unpronounced copies of this chain or struck head (`show` overrides a hidden default). |
+| `;headorder=y,x,z` | Custom order of combined heads on a head-movement landing site (overrides default mirror merge order). |
 
 ## Canvas, groups, persistence and export
 

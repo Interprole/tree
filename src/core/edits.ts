@@ -65,7 +65,7 @@ function escapeOutsideCommands(text: string, escape: (part: string) => string): 
 
 type Mods = Pick<ANode, 'id' | 'color' | 'branchColor' | 'pronounce' | 'opts'>;
 
-const OPT_ORDER = ['to', 'edge', 'width', 'len', 'spread', 'sem', 'link'];
+const OPT_ORDER = ['to', 'headorder', 'edge', 'width', 'len', 'spread', 'sem', 'link'];
 
 export function modifiers(n: Mods): string {
   const voice = n.id && n.pronounce !== undefined ? (n.pronounce ? '!' : '?') : '';
@@ -87,7 +87,7 @@ function setModifiers(n: ANode, patch: Partial<Mods>): TextChange {
 }
 
 /** Set (or remove, with null) a node option: edge colour, edge width, length, spread, meaning colour. */
-export function setOption(n: ANode, key: 'edge' | 'width' | 'len' | 'spread' | 'sem' | 'link' | 'to' | 'spell' | 'spellside' | 'spellfail' | 'edgeline' | 'size' | 'wordsize' | 'wordcolor' | 'outline' | 'wordoutline' | 'wordedge' | 'wordwidth' | 'wordlen' | 'wordline' | 'copyspell', value: string | null): Edit {
+export function setOption(n: ANode, key: 'edge' | 'width' | 'len' | 'spread' | 'sem' | 'link' | 'to' | 'headorder' | 'spell' | 'spellside' | 'spellfail' | 'edgeline' | 'size' | 'wordsize' | 'wordcolor' | 'outline' | 'wordoutline' | 'wordedge' | 'wordwidth' | 'wordlen' | 'wordline' | 'copyspell', value: string | null): Edit {
   const opts = { ...(n.opts ?? {}) };
   if (value === null || value === '') delete opts[key];
   else opts[key] = value;
@@ -491,5 +491,7 @@ export function moveElement(src: string, span: { from: number; to: number }, at:
  */
 export function renameIds(text: string, map: Map<string, string>): string {
   if (!map.size) return text;
-  return text.replace(/(?<!\\)(#|;to=)([\p{L}\p{N}_\-.:]+)/gu, (m, pre: string, id: string) => (map.has(id) ? pre + map.get(id) : m));
+  return text
+    .replace(/(?<!\\)(#|;to=)([\p{L}\p{N}_\-.:]+)/gu, (m, pre: string, id: string) => (map.has(id) ? pre + map.get(id) : m))
+    .replace(/(?<!\\);headorder=([\p{L}\p{N}_\-.:,]+)/gu, (_, list: string) => ';headorder=' + list.split(',').map((id) => map.get(id) ?? id).join(','));
 }

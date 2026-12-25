@@ -291,7 +291,7 @@ export function buildTree(doc: ADoc, opts: BuildOptions = defaultBuildOptions): 
   }
 
   const moves: DArrow[] = [...[...legacy], ...silentMoves, ...headMoves.map((m) => ({ from: m.from, to: m.to, head: 'end' as const, line: 'solid' as const, route: 'under' as const, labels: [], bend: [0, 0] as [number, number] }))];
-  const moved = applyHeadMovement(moves, opts);
+  const moved = applyHeadMovement(root, nodes, moves, opts);
   // older head-movement arrows follow the switch too (unless marked visible)
   if (!opts.headArrows) for (let i = arrows.length - 1; i >= 0; i--) if (moved.has(arrows[i]) && legacy.has(arrows[i]) && !arrows[i].src?.visible) arrows.splice(i, 1);
   if (opts.semantics.show) {
@@ -580,7 +580,7 @@ function hideLeaves(n: DNode) {
  * An explicit arrow between two heads is head movement: the source is struck through and the
  * target is labelled with the complex head (V+v+T for successive steps).
  */
-function applyHeadMovement(arrows: DArrow[], opts: BuildOptions): Set<DArrow> {
+function applyHeadMovement(root: DNode, nodes: DNode[], arrows: DArrow[], opts: BuildOptions): Set<DArrow> {
   const head = (n: DNode) => (n.kind === 'leaf' ? n.parents[0] : n);
   const moves = arrows
     .filter((a) => !a.auto && !a.plain && !a.headMove)
@@ -588,6 +588,13 @@ function applyHeadMovement(arrows: DArrow[], opts: BuildOptions): Set<DArrow> {
     .filter((m) => m.from && m.to && m.from !== m.to && isHead(m.from) && isHead(m.to));
   const moved = new Set(moves.map((m) => m.arrow));
   if (!moves.length) return moved;
+  const depth = depthMap(root);
+  const treeIndex = new Map(nodes.map((n, i) => [n, i]));
+  const branchDepth = (h: DNode): number => {
+    let p = h.parents[0];
+    while (p && p.children.length < 2 && p.parents.length) p = p.parents[0];
+    return p ? (depth.get(p) ?? 0) : 0;
+  };
   const original = new Map<DNode, Runs>();
   for (const m of moves) for (const n of [m.from, m.to]) if (!original.has(n)) original.set(n, cloneRuns(n.label));
   const into = new Map<DNode, DNode[]>();
@@ -597,36 +604,66 @@ function applyHeadMovement(arrows: DArrow[], opts: BuildOptions): Set<DArrow> {
     into.get(m.to)!.push(m.from);
     outTo.set(m.from, m.to);
   }
-  const memo = new Map<DNode, Runs>();
-  const complex = (n: DNode, seen = new Set<DNode>()): Runs => {
-    if (memo.has(n)) return memo.get(n)!;
-    if (seen.has(n)) return original.get(n)!;
-    seen.add(n);
-    const parts = (into.get(n) ?? []).map((s) => complex(s, seen));
-    const r = parts.length ? [...parts.flatMap((p) => [...p, { text: '+' }]), ...original.get(n)!] : original.get(n)!;
-    memo.set(n, r);
-    return r;
-  };
-  // the words move along: sing+s at the target
   const NULL = /^[∅Øø]$/;
   const originalWords = new Map<DNode, string[]>();
   for (const m of moves) for (const n of [m.from, m.to]) if (!originalWords.has(n)) originalWords.set(n, n.children.filter((c) => c.kind === 'leaf').map((c) => plain(c.label).trim()));
-  const wordsMemo = new Map<DNode, string[]>();
-  const words = (n: DNode, seen = new Set<DNode>()): string[] => {
-    if (wordsMemo.has(n)) return wordsMemo.get(n)!;
-    if (seen.has(n)) return originalWords.get(n)!;
-    seen.add(n);
-    const r = [...(into.get(n) ?? []).flatMap((s) => words(s, seen)), ...originalWords.get(n)!];
-    wordsMemo.set(n, r);
-    return r;
-  };
+  const landingWords = new Map<DNode, string[]>();
   for (const m of moves) {
     m.from.struck = true;
     for (const c of m.from.children) c.struck = true;
   }
   for (const n of into.keys()) {
-    n.label = complex(n);
-    const all = words(n).filter(Boolean);
+    const dist = new Map<DNode, number>([[n, 0]]);
+    const queue: DNode[] = [n];
+    while (queue.length) {
+      const cur = queue.shift()!;
+      const d = dist.get(cur)!;
+      for (const s of into.get(cur) ?? []) {
+        if (!dist.has(s)) {
+          dist.set(s, d + 1);
+          queue.push(s);
+        }
+      }
+    }
+    const members = [...dist.keys()];
+    const defaultOrder = [...members].sort(
+      (a, b) =>
+        branchDepth(b) - branchDepth(a) ||
+        (depth.get(b) ?? 0) - (depth.get(a) ?? 0) ||
+        (dist.get(b) ?? 0) - (dist.get(a) ?? 0) ||
+        (treeIndex.get(a) ?? 0) - (treeIndex.get(b) ?? 0),
+    );
+    const rawOrder = n.src?.kind === 'node' ? n.src.opts?.headorder : undefined;
+    let ordered = defaultOrder;
+    if (rawOrder) {
+      const byId = new Map<string, DNode>();
+      for (const h of defaultOrder) {
+        const hid = h.id ?? (h.src?.kind === 'node' ? h.src.id : undefined);
+        if (hid) byId.set(hid, h);
+      }
+      const seen = new Set<DNode>();
+      const custom: DNode[] = [];
+      for (const rawId of rawOrder.split(',')) {
+        const h = byId.get(rawId.trim());
+        if (h && !seen.has(h)) {
+          seen.add(h);
+          custom.push(h);
+        }
+      }
+      for (const h of defaultOrder) if (!seen.has(h)) custom.push(h);
+      ordered = custom;
+    }
+    n.label = ordered.flatMap((h, i) => (i ? [{ text: '+' }, ...cloneRuns(original.get(h)!)] : cloneRuns(original.get(h)!)));
+    n.headParts = ordered.map((h) => ({
+      key: h.key,
+      id: h.id ?? (h.src?.kind === 'node' ? h.src.id : undefined),
+      label: plain(original.get(h)!),
+      words: (originalWords.get(h) ?? []).filter((w) => w && !NULL.test(w)),
+    }));
+    n.headDefaultOrder = defaultOrder.map((h) => h.key);
+    n.headOrderCustom = Boolean(rawOrder);
+    const all = ordered.flatMap((h) => originalWords.get(h) ?? []).filter(Boolean);
+    landingWords.set(n, all);
     const overt = all.filter((w) => !NULL.test(w));
     const text = (overt.length ? overt : all).join('+');
     if (!text) continue;
@@ -655,7 +692,7 @@ function applyHeadMovement(arrows: DArrow[], opts: BuildOptions): Set<DArrow> {
   };
   for (const h of new Set(moves.map((m) => m.from))) {
     const landing = landingOf(h);
-    const allLanding = words(landing).filter(Boolean);
+    const allLanding = landingWords.get(landing) ?? originalWords.get(landing) ?? [];
     const overtLanding = allLanding.filter((w) => !NULL.test(w));
     const landingParts = new Set(overtLanding.length ? overtLanding : allLanding);
     const myWords = h.children.filter((c) => c.kind === 'leaf').flatMap((c) => plain(c.label).trim().split('+').map((x) => x.trim())).filter(Boolean);

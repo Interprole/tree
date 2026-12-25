@@ -50,9 +50,14 @@ function writtenOut(src: string, def: ANode, keepId: boolean, used: Set<string>,
   return { text, ids };
 }
 
-/** strip ;to=x where x is not one of ids */
+/** strip ;to=x where x is not one of ids, and prune ;headorder= */
 function stripHeadMoves(text: string, keep: Set<string>): string {
-  return text.replace(/;to=([\p{L}\p{N}_\-.:]+)/gu, (m, id: string) => (keep.has(id) ? m : ''));
+  return text
+    .replace(/;to=([\p{L}\p{N}_\-.:]+)/gu, (m, id: string) => (keep.has(id) ? m : ''))
+    .replace(/;headorder=([\p{L}\p{N}_\-.:,]+)/gu, (_, list: string) => {
+      const kept = list.split(',').filter((id) => keep.has(id));
+      return kept.length >= 2 ? ';headorder=' + kept.join(',') : '';
+    });
 }
 
 /**

@@ -17,7 +17,7 @@ class Fail extends Error {
 
 const isWs = (c: string | undefined) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === ' ';
 const ID_RE = /[\p{L}\p{N}_\-.:]/u;
-const NODE_OPTS = new Set(['edge', 'width', 'edgeline', 'len', 'spread', 'size', 'wordsize', 'wordcolor', 'outline', 'wordoutline', 'wordedge', 'wordwidth', 'wordlen', 'wordline', 'sem', 'color', 'branch', 'link', 'to', 'spell', 'spellside', 'spellfail', 'copyspell']);
+const NODE_OPTS = new Set(['edge', 'width', 'edgeline', 'len', 'spread', 'size', 'wordsize', 'wordcolor', 'outline', 'wordoutline', 'wordedge', 'wordwidth', 'wordlen', 'wordline', 'sem', 'color', 'branch', 'link', 'to', 'headorder', 'spell', 'spellside', 'spellfail', 'copyspell']);
 const LABEL_RE = /^(left|right|above|below)?"((?:[^"\\]|\\.)*)"(?:@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?))?/;
 
 /** side"text"@dx,dy at the start of s */

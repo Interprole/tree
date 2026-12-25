@@ -229,6 +229,14 @@ export function unmove(a: DArrow, keepArrow: boolean) {
   if (hm && !a.chain) {
     const head = d.ids.get(hm.from);
     if (head?.opts?.to === hm.to) changes.push(E.setOption(head, 'to', null).changes[0]);
+    const target = d.ids.get(hm.to);
+    if (target?.opts?.headorder && d.root) {
+      let remaining = 0;
+      walkAst(d.root, (x) => {
+        if (x !== head && x.opts?.to === hm.to) remaining++;
+      });
+      if (!remaining) changes.push(E.setOption(target, 'headorder', null).changes[0]);
+    }
     let next = E.applyChanges(src, changes);
     if (keepArrow) next = next.replace(/\s*$/, '') + '\n' + E.arrowLine({ from: hm.from, to: hm.to, head: a.head, line: a.line, route: a.route, labels: a.src?.labels ?? [], color: a.color, plain: true }) + '\n';
     commit(next, keepArrow ? undefined : null);
@@ -359,7 +367,8 @@ export function reverseArrow(a: DArrow) {
     const fromOpts = { ...(oldFrom.opts ?? {}) };
     delete fromOpts.to;
     if (!hasHeadSpellout(oldFrom)) fromOpts.spell = '\\empty';
-    const toOpts = { ...(oldTo.opts ?? {}), to: a.headMove.from };
+    const toOpts: Record<string, string> = { ...(oldTo.opts ?? {}), to: a.headMove.from };
+    delete toOpts.headorder;
     const changes: E.TextChange[] = [
       { from: oldFrom.labelSpan.to, to: oldFrom.headerSpan.to, insert: E.modifiers({ id: oldFrom.id, color: oldFrom.color, branchColor: oldFrom.branchColor, pronounce: oldFrom.pronounce, opts: fromOpts }) + (oldFrom.headerSpan.from === oldFrom.headerSpan.to ? ' ' : '') },
       { from: oldTo.labelSpan.to, to: oldTo.headerSpan.to, insert: E.modifiers({ id: oldTo.id, color: oldTo.color, branchColor: oldTo.branchColor, pronounce: oldTo.pronounce, opts: toOpts }) + (oldTo.headerSpan.from === oldTo.headerSpan.to ? ' ' : '') },

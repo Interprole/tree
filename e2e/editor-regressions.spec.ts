@@ -259,3 +259,50 @@ test('copying a tree sheet via Ctrl+C or context menu never pastes previously co
   await expect(editor).not.toContainText('STALE OS TEXT');
   await expect(editor).toContainText('[TP [DP Alice] [VP sleeps]]');
 });
+
+test('head movement defaults to mirror merge order (Y+X+Z) and allows reordering in Edit panel', async ({ page }) => {
+  await page.goto('./');
+  const paper = page.locator('.active-sheet .paper'), b = (await paper.boundingBox())!;
+  await paper.click({ position: { x: b.width / 2, y: b.height - 5 } });
+  const editor = page.locator('.cm-content');
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText('[ZP [Z#z -z] [XP [X#x;to=z -x] [YP [Y#y;to=z y]]]]');
+  await page.locator('.mode-switch button', { hasText: 'Manual' }).click();
+  await page.getByRole('button', { name: 'Fit to window', exact: true }).click();
+
+  // Default mirror merge order: Y+X+Z with expression y+-x+-z
+  await expect(page.locator('.active-sheet [data-node] title', { hasText: /^Y\+X\+Z$/ })).toHaveCount(1);
+  await expect(page.locator('.active-sheet [data-node] title', { hasText: /^y\+-x\+-z$/ })).toHaveCount(1);
+
+  // Select landing head -> Edit -> Movement -> Head order
+  await page.locator('.active-sheet [data-node] title', { hasText: /^Y\+X\+Z$/ }).locator('..').click();
+  await page.getByTestId('side-edit').click();
+  const orderBox = page.getByTestId('head-order');
+  await expect(orderBox).toBeVisible();
+  await expect(orderBox.locator('.chip')).toHaveText('Y+X+Z');
+
+  // Move Y right -> X+Y+Z
+  await orderBox.getByRole('button', { name: 'Move Y right' }).click();
+  await expect.poll(async () => editor.innerText()).toContain(';headorder=x,y,z');
+  await expect(page.locator('.active-sheet [data-node] title', { hasText: /^X\+Y\+Z$/ })).toHaveCount(1);
+
+  // Move Z left twice -> Z+X+Y
+  await orderBox.getByRole('button', { name: 'Move Z left' }).click();
+  await orderBox.getByRole('button', { name: 'Move Z left' }).click();
+  await expect.poll(async () => editor.innerText()).toContain(';headorder=z,x,y');
+  await expect(page.locator('.active-sheet [data-node] title', { hasText: /^Z\+X\+Y$/ })).toHaveCount(1);
+  await expect(page.locator('.active-sheet [data-node] title', { hasText: /^-z\+-x\+y$/ })).toHaveCount(1);
+
+  // Reverse order -> Y+X+Z removes ;headorder= because it matches default merge order
+  await orderBox.getByRole('button', { name: /Reverse order/ }).click();
+  await expect.poll(async () => editor.innerText()).not.toContain(';headorder=');
+  await expect(page.locator('.active-sheet [data-node] title', { hasText: /^Y\+X\+Z$/ })).toHaveCount(1);
+
+  // Reversing from default puts Z+X+Y, and Merge order resets to Y+X+Z
+  await orderBox.getByRole('button', { name: /Reverse order/ }).click();
+  await expect.poll(async () => editor.innerText()).toContain(';headorder=z,x,y');
+  await orderBox.getByRole('button', { name: /Merge order/ }).click();
+  await expect.poll(async () => editor.innerText()).not.toContain(';headorder=');
+  await expect(page.locator('.active-sheet [data-node] title', { hasText: /^Y\+X\+Z$/ })).toHaveCount(1);
+});

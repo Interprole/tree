@@ -1,6 +1,6 @@
 {
   "name": "nanotrees",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Interactive syntax tree editor for linguists",
   "scripts": {
     "dev": "vite",

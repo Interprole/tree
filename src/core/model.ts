@@ -50,6 +50,12 @@ export interface DNode {
   untriangled?: DNode[];
   /** head movement written on this head: the id of the head it moves to */
   headTo?: string;
+  /** Ordered heads combined at this landing head (head movement). */
+  headParts?: { key: string; id?: string; label: string; words: string[] }[];
+  /** Keys of participating heads in the default mirror merge order. */
+  headDefaultOrder?: string[];
+  /** Whether an explicit ;headorder= override is set on this landing head. */
+  headOrderCustom?: boolean;
   /** colour of one position of a chain (#wh@gray): its labels and the edges inside it */
   posColor?: string;
   /** per-node styling from ;edge= ;width= ;len= ;spread= ;sem= */

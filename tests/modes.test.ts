@@ -382,7 +382,26 @@ describe('head movement spellout and movement arrow reverse', () => {
     const after = active.value!.arrows[0];
     expect(after.headMove).toEqual({ from: 't', to: 'v' });
     expect(active.value!.nodes.find((n) => n.id === 't')!.struck).toBe(true);
+    // T > V in hierarchy, so default mirror merge order remains V+T even when T lowers to V
+    expect(plainText(active.value!.nodes.find((n) => n.id === 'v')!.label)).toBe('V+T');
+    expect(plainText(active.value!.nodes.find((n) => n.id === 'v')!.children[0].label)).toBe('sing+-s');
+
+    // Explicit reordering on landing head V flips to T+V and resetting restores V+T
+    const { setHeadOrder } = await import('../src/actions');
+    const vNode = active.value!.nodes.find((n) => n.id === 'v')!;
+    setHeadOrder(vNode, [...vNode.headParts!.map((p) => p.key)].reverse());
+    expect(source.value).toContain(';headorder=t,v');
     expect(plainText(active.value!.nodes.find((n) => n.id === 'v')!.label)).toBe('T+V');
+    expect(plainText(active.value!.nodes.find((n) => n.id === 'v')!.children[0].label)).toBe('-s+sing');
+    setHeadOrder(active.value!.nodes.find((n) => n.id === 'v')!, null);
+    expect(source.value).not.toContain(';headorder=');
+    expect(plainText(active.value!.nodes.find((n) => n.id === 'v')!.label)).toBe('V+T');
+
+    // Reversing a head movement arrow clears stale ;headorder= from the old landing head
+    restore({ s: '[TP [T#t;headorder=v,t -s] [VP [V#v;to=t sing]]]' });
+    M.reverseArrow(active.value!.arrows[0]);
+    expect(source.value).not.toContain(';headorder=');
+    expect(source.value).toContain('[T#t;to=v -s]');
 
     // Also test when the new target (old source) lacks spellout
     restore({ s: '[TP [T#t;to=v] [VP [V#v sing]]]' });
@@ -390,5 +409,62 @@ describe('head movement spellout and movement arrow reverse', () => {
     expect(source.value).toContain(';spell="\\\\empty"');
     expect(source.value).toContain('[T#t;spell="\\\\empty"]');
     expect(source.value).toContain('[V#v;to=t sing]');
+  });
+
+  test('head movement defaults to mirror merge order (Z > X > Y -> Y+X+Z) across topologies', () => {
+    const cases: [string, string, string, string | null][] = [
+      // Cyclic upward movement
+      ['[ZP [Z#z -z] [XP [X#x;to=z -x] [YP [Y#y;to=x y]]]]', 'z', 'Y+X+Z', 'y+-x+-z'],
+      // Direct multi-head movement into Z (preorder visits X before Y)
+      ['[ZP [Z#z -z] [XP [X#x;to=z -x] [YP [Y#y;to=z y]]]]', 'z', 'Y+X+Z', 'y+-x+-z'],
+      // Head-final / left-branching
+      ['[ZP [XP [YP [Y#y;to=x y]] [X#x;to=z -x]] [Z#z -z]]', 'z', 'Y+X+Z', 'y+-x+-z'],
+      // Downward lowering Z -> X -> Y
+      ['[ZP [Z#z;to=x -z] [XP [X#x;to=y -x] [YP [Y#y y]]]]', 'y', 'Y+X+Z', 'y+-x+-z'],
+      // Mixed: Y -> X and Z -> X
+      ['[ZP [Z#z;to=x -z] [XP [X#x -x] [YP [Y#y;to=x y]]]]', 'x', 'Y+X+Z', 'y+-x+-z'],
+      // Sister heads (mutual c-command): moved head before landing head
+      ['[XP [X#x x] [Y#y;to=x y]]', 'x', 'Y+X', 'y+x'],
+    ];
+    for (const [src, targetId, expLabel, expWord] of cases) {
+      const t = mkTree2(src);
+      const target = t.nodes.find((n) => n.id === targetId)!;
+      expect(plainText(target.label), src).toBe(expLabel);
+      if (expWord) expect(plainText(target.children[0].label), src).toBe(expWord);
+    }
+  });
+
+  test('custom ;headorder= and setHeadOrder handle reordering, auto-IDs, reset, and renameIds', async () => {
+    const { restore, source, tree: active } = await import('../src/state');
+    const { setHeadOrder } = await import('../src/actions');
+    const E = await import('../src/core/edits');
+
+    // Explicit ;headorder= reorders both label and combined expression
+    const t1 = mkTree2('[ZP [Z#z;headorder=z,x,y -z] [XP [X#x;to=z -x] [YP [Y#y;to=z y]]]]');
+    const z1 = t1.nodes.find((n) => n.id === 'z')!;
+    expect(plainText(z1.label)).toBe('Z+X+Y');
+    expect(plainText(z1.children[0].label)).toBe('-z+-x+y');
+    expect(z1.headOrderCustom).toBe(true);
+
+    const t2 = mkTree2('[ZP [Z#z;headorder=x,y,z -z] [XP [X#x;to=z -x] [YP [Y#y;to=z y]]]]');
+    const z2 = t2.nodes.find((n) => n.id === 'z')!;
+    expect(plainText(z2.label)).toBe('X+Y+Z');
+    expect(plainText(z2.children[0].label)).toBe('-x+y+-z');
+
+    // Reordering when a source head lacks #id auto-assigns an ID cleanly in a single edit
+    restore({ s: '[TP [T#t -s] [VP [V;to=t sing]]]' });
+    const tNode = active.value!.nodes.find((n) => n.id === 't')!;
+    setHeadOrder(tNode, [tNode.headParts![1].key, tNode.headParts![0].key]);
+    expect(source.value).toMatch(/\[V#v;to=t sing\]/);
+    expect(source.value).toContain(';headorder=t,v');
+    expect(plainText(active.value!.nodes.find((n) => n.id === 't')!.label)).toBe('T+V');
+    // Returning to default merge order removes ;headorder=
+    const tUpdated = active.value!.nodes.find((n) => n.id === 't')!;
+    setHeadOrder(tUpdated, [tUpdated.headParts![1].key, tUpdated.headParts![0].key]);
+    expect(source.value).not.toContain(';headorder=');
+    expect(plainText(active.value!.nodes.find((n) => n.id === 't')!.label)).toBe('V+T');
+
+    // renameIds updates IDs inside ;headorder=
+    expect(E.renameIds('[Z#z;headorder=y,x,z]', new Map([['y', 'y2'], ['z', 'z2']]))).toBe('[Z#z2;headorder=y2,x,z2]');
   });
 });

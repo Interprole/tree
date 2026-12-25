@@ -917,7 +917,7 @@ export function restructure(n: DNode | null, shape: 'right' | 'left') {
 }
 
 /** Edge colour / width / length, spread of daughters, meaning colour of a node. */
-export function setOption(n: DNode | null, key: 'edge' | 'width' | 'edgeline' | 'size' | 'wordsize' | 'wordcolor' | 'outline' | 'wordoutline' | 'wordedge' | 'wordwidth' | 'wordlen' | 'wordline' | 'len' | 'spread' | 'sem' | 'spell' | 'spellside' | 'spellfail' | 'copyspell', value: string | null) {
+export function setOption(n: DNode | null, key: 'edge' | 'width' | 'edgeline' | 'size' | 'wordsize' | 'wordcolor' | 'outline' | 'wordoutline' | 'wordedge' | 'wordwidth' | 'wordlen' | 'wordline' | 'len' | 'spread' | 'sem' | 'spell' | 'spellside' | 'spellfail' | 'copyspell' | 'headorder', value: string | null) {
   if(n?.kind==='leaf') key=({edge:'wordedge',width:'wordwidth',len:'wordlen',edgeline:'wordline'} as const)[key as 'edge']??key;
   const positionKey = ['wordedge','wordwidth','wordlen','wordline','edge', 'width', 'edgeline', 'size', 'wordsize', 'wordcolor', 'outline', 'wordoutline', 'len', 'copyspell'].includes(key);
   const wordPosition=n?.kind==='leaf'&&key.startsWith('word')&&n.parents[0]===instanceOf(n)?instanceOf(n):null;
@@ -927,6 +927,52 @@ export function setOption(n: DNode | null, key: 'edge' | 'width' | 'edgeline' | 
   if (!guard(n)) return;
   const s = nodeSrc(n);
   if (s) applyEdit(E.setOption(s, key, value));
+}
+
+/** Set (or reset with null) the explicit ordering of combined heads at a head-movement landing site. */
+export function setHeadOrder(target: DNode | null, orderedKeys: string[] | null) {
+  if (!target?.src || target.src.kind !== 'node' || !editable.value || !doc.value || !tree.value) return;
+  const d = doc.value;
+  const srcNode = target.src;
+  const matchesDefault =
+    orderedKeys !== null &&
+    !!target.headDefaultOrder &&
+    orderedKeys.length === target.headDefaultOrder.length &&
+    orderedKeys.every((k, i) => k === target.headDefaultOrder![i]);
+  if (orderedKeys === null || matchesDefault) {
+    applyEdit(E.setOption(srcNode, 'headorder', null));
+    return;
+  }
+  const byKey = new Map(tree.value.nodes.map((x) => [x.key, x]));
+  const seenSrc = new Set<ANode>();
+  const heads: DNode[] = [];
+  for (const k of orderedKeys) {
+    const h = byKey.get(k);
+    if (h?.src?.kind === 'node' && !seenSrc.has(h.src)) {
+      seenSrc.add(h.src);
+      heads.push(h);
+    }
+  }
+  if (heads.length < 2) return;
+  const reserved = new Set<string>();
+  const changes: E.TextChange[] = [];
+  const ids: string[] = [];
+  let targetId = srcNode.id;
+  for (const h of heads) {
+    const hs = h.src as ANode;
+    const ensured = E.ensureId(d, hs, reserved);
+    if (hs === srcNode) targetId = ensured.id;
+    else if (ensured.change) changes.push(ensured.change);
+    ids.push(ensured.id);
+  }
+  const opts = { ...(srcNode.opts ?? {}), headorder: ids.join(',') };
+  const needsSpace = srcNode.labelSpan.to === srcNode.headerSpan.to && srcNode.headerSpan.from === srcNode.headerSpan.to;
+  changes.push({
+    from: srcNode.labelSpan.to,
+    to: srcNode.headerSpan.to,
+    insert: E.modifiers({ id: targetId, color: srcNode.color, branchColor: srcNode.branchColor, pronounce: srcNode.pronounce, opts }) + (needsSpace ? ' ' : ''),
+  });
+  applyEdit({ changes });
 }
 
 /** Hide or show matching pronunciation on an unpronounced copy (or reset to inherited with null). */
