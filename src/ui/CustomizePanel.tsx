@@ -1,8 +1,8 @@
 import * as A from '../actions';
-import { activeTree, appearanceScope, customizeScope, selection, style, tree } from '../state';
+import { activeTree, appearanceScope, build, customizeScope, doc, selection, style, tree } from '../state';
 import { ColorPicker, NumField } from './Inspector';
 import { SettingsPanel } from './SettingsPanel';
-import { Section } from './controls';
+import { Section, Toggle } from './controls';
 
 function Pattern({value,onChange}:{value:string;onChange:(v:'solid'|'dashed'|'dotted')=>void}) {
   return <label class="insp-field"><span>Line pattern</span><select aria-label="Line pattern" value={value} onChange={e=>onChange(e.currentTarget.value as 'solid'|'dashed'|'dotted')}><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>;
@@ -15,6 +15,10 @@ export function CustomizePanel() {
   const copies=!!n&&!!A.instanceOf(n);
   const scope=element?customizeScope.value:appearanceScope.value;
   const local=scope==='element'||scope==='copies';
+  const inst=n&&sel?.kind==='node'?A.instanceOf(n):null;
+  const copyTarget=n&&sel?.kind==='node'?(inst?.hasCopyPronunciation?inst:(n.kind==='leaf'?n.parents[0]:n)?.hasCopyPronunciation?(n.kind==='leaf'?n.parents[0]:n):null):null;
+  const hasChainCopy=!!(inst&&tree.value?.nodes.some(x=>x.chainRef?.id===inst.chainRef!.id&&x.hasCopyPronunciation));
+  const defCopyOpt=inst?doc.value?.ids.get(inst.chainRef!.id)?.opts?.copyspell:undefined;
   const changeScope=(v:typeof customizeScope.value)=>{
     customizeScope.value=v;
     if(v==='tree'||v==='canvas') appearanceScope.value=v;
@@ -33,6 +37,24 @@ export function CustomizePanel() {
           <ColorPicker value={n.color} onPick={c=>n.kind==='leaf'?A.setOption(n,'wordcolor',c):A.setColor(n,c,false)}/>
           <NumField label="Font size" value={n.fontSize} placeholder={String(s.fontSize)} min={1} onCommit={v=>A.setOption(n,n.kind==='leaf'?'wordsize':'size',v)}/>
         </Section>
+        {scope==='element'&&copyTarget&&<Section title="Unpronounced copy">
+          <Toggle
+            label="Hide pronunciation"
+            hint="Hide the expression on this unpronounced copy when it matches the pronounced copy"
+            checked={!!copyTarget.copyPronunciationHidden}
+            reset={copyTarget.copySpellOwn?()=>A.setCopyPronunciation(n,null):undefined}
+            onChange={v=>A.setCopyPronunciation(n,v)}
+          />
+        </Section>}
+        {scope==='copies'&&hasChainCopy&&<Section title="Unpronounced copies">
+          <Toggle
+            label="Hide pronunciation"
+            hint="Hide expressions on all unpronounced copies of this constituent"
+            checked={defCopyOpt==='hide'?true:defCopyOpt==='show'?false:build.value.hideCopyPronunciation}
+            reset={defCopyOpt?()=>A.setCopyPronunciation(n,null):undefined}
+            onChange={v=>A.setCopyPronunciation(n,v)}
+          />
+        </Section>}
         {n.kind!=='leaf'&&<Section title="Branch"><ColorPicker value={n.branchColor} onPick={c=>A.setColor(n,c,true)}/><NumField label="Spread daughters" value={n.spread} placeholder="0" onCommit={v=>A.setOption(n,'spread',v)}/></Section>}
         {n.sem&&<Section title="Meaning colour"><ColorPicker value={n.semColor} onPick={c=>A.setOption(n,'sem',c)}/></Section>}
       </>}
@@ -40,7 +62,7 @@ export function CustomizePanel() {
         <ColorPicker value={n.edgeColor} onPick={c=>A.setOption(n,'edge',c)}/>
         <NumField label="Line width" value={n.edgeWidth} placeholder={String(n.kind==='leaf'?s.wordLineWidth:s.lineWidth)} min={0} step={.1} onCommit={v=>A.setOption(n,'width',v)}/>
         <Pattern value={n.edgeLine??(n.kind==='leaf'?s.wordLinePattern:s.linePattern)} onChange={v=>A.setOption(n,'edgeline',v)}/>
-        <NumField label="Extra length" value={n.edgeLen} placeholder="0" onCommit={v=>A.setOption(n,'len',v)}/>
+        <NumField label="Extra length" value={n.edgeLen} placeholder={String(n.kind==='leaf'?s.wordLineLength:s.lineLength)} onCommit={v=>A.setOption(n,'len',v)}/>
       </Section>}
       {arrow&&<Section title="Arrow">
         <ColorPicker value={arrow.color} onPick={c=>A.updateArrow(arrow,{color:c??undefined})}/>

@@ -104,3 +104,82 @@ test('shape controls are absent from the preview',async({page})=>{
   await page.getByTestId('side-appearance').click();await expect(page.locator('.settings')).not.toContainText('Shape padding');
   await expect(page.locator('[data-shape]')).toHaveCount(0);
 });
+
+test('line length sliders adjust node and expression lines independently at tree and canvas scopes',async({page})=>{
+  await setup(page,'[S [N cat] [V runs]]');
+  await page.getByTestId('side-appearance').click();
+  await page.getByRole('button',{name:'All elements in this tree',exact:true}).click();
+  const section=(name:string)=>page.locator('.panel-section').filter({has:page.getByRole('heading',{name,exact:true})});
+  const nodes=section('Lines to nodes'),words=section('Lines to expressions');
+  const nKey=await node(page,'N').getAttribute('data-node');
+  const catKey=await node(page,'cat').getAttribute('data-node');
+  const yOf=async(key:string)=>page.locator(`.active-sheet [data-node="${key}"]`).evaluate(el=>el.getBoundingClientRect().top);
+  const baseN=await yOf(nKey!),baseCat=await yOf(catKey!);
+
+  const setRange=async(sec:ReturnType<typeof section>,val:string)=>{
+    const slider=sec.locator('label').filter({hasText:'Line length'}).locator('input[type="range"]');
+    await slider.evaluate((el:HTMLInputElement,v)=>{
+      const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!;
+      setter.call(el,v);
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+      el.dispatchEvent(new Event('change',{bubbles:true}));
+    },val);
+  };
+  await setRange(nodes,'20');
+  await expect.poll(async()=>Math.round((await yOf(nKey!))-baseN)).toBeGreaterThan(10);
+  const afterNodeGap=(await yOf(catKey!))-(await yOf(nKey!));
+  expect(Math.round(afterNodeGap-(baseCat-baseN))).toBe(0);
+
+  await setRange(words,'15');
+  await expect.poll(async()=>Math.round(((await yOf(catKey!))-(await yOf(nKey!)))-(baseCat-baseN))).toBeGreaterThan(8);
+
+  await page.getByRole('button',{name:'All trees',exact:true}).click();
+  await setRange(words,'25');
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await page.getByTestId('override-yes').click();
+  await expect.poll(async()=>Math.round(((await yOf(catKey!))-(await yOf(nKey!)))-(baseCat-baseN))).toBeGreaterThan(15);
+});
+
+test('hide pronunciation on unpronounced copies supports per-copy, chain, tree, and canvas scopes with override dialog',async({page})=>{
+  await setup(page,'[CP [DP#wh what] [VP [V see] #wh]]');
+  const silentCopy=page.locator('.active-sheet [data-node]').filter({has:page.locator('title',{hasText:/^DP$/})}).nth(1);
+  const copyLeaf=page.locator('.active-sheet [data-node]').filter({has:page.locator('title',{hasText:/^what$/})}).nth(1);
+  await expect(copyLeaf).toBeVisible();
+
+  // Per-copy override via Customize panel
+  await silentCopy.click();
+  await page.getByTestId('side-appearance').click();
+  await expect(page.locator('.customize-panel')).toContainText('Unpronounced copy');
+  await page.locator('.panel-section').filter({has:page.getByRole('heading',{name:'Unpronounced copy',exact:true})}).locator('input[type="checkbox"]').check({force:true});
+  await expect.poll(()=>code(page)).toContain('#wh/2: copyspell=hide');
+  await expect(page.locator('.active-sheet [data-node] title',{hasText:/^what$/})).toHaveCount(1);
+
+  // Chain-wide override (All copies) triggers override dialog for #wh/2
+  await page.getByRole('button',{name:'All copies',exact:true}).click();
+  await expect(page.locator('.customize-panel')).toContainText('Unpronounced copies');
+  await page.locator('.panel-section').filter({has:page.getByRole('heading',{name:'Unpronounced copies',exact:true})}).locator('input[type="checkbox"]').check({force:true});
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await page.getByTestId('override-no').click();
+  await expect.poll(()=>code(page)).toContain('[DP#wh;copyspell=hide what]');
+  await expect.poll(()=>code(page)).toContain('#wh/2: copyspell=hide');
+
+  // Tree scope keeps or replaces per-copy and chain overrides
+  await page.getByRole('button',{name:'All elements in this tree',exact:true}).click();
+  const moveToggle=page.locator('.panel-section').filter({has:page.getByRole('heading',{name:'Movement',exact:true})}).locator('label').filter({hasText:'Hide pronunciation on unpronounced copies'}).locator('input[type="checkbox"]');
+  await moveToggle.check({force:true});
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await page.getByTestId('override-no').click();
+  await expect.poll(()=>code(page)).toContain('#wh/2: copyspell=hide');
+
+  await page.waitForTimeout(1300);
+  await moveToggle.uncheck({force:true});
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await page.getByTestId('override-yes').click();
+  await expect.poll(()=>code(page)).not.toContain('copyspell=');
+  await expect(page.locator('.active-sheet [data-node] title',{hasText:/^what$/})).toHaveCount(2);
+
+  // Canvas scope works in Movement section too
+  await page.getByRole('button',{name:'All trees',exact:true}).click();
+  await moveToggle.check({force:true});
+  await expect(page.locator('.active-sheet [data-node] title',{hasText:/^what$/})).toHaveCount(1);
+});

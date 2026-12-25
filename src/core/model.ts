@@ -25,6 +25,12 @@ export interface DNode {
   gloss?: Runs[];
   /** lower copy in a movement chain: rendered grey / struck through */
   copy?: boolean;
+  /** unpronounced copy whose pronunciation matches the pronounced copy */
+  hasCopyPronunciation?: boolean;
+  /** pronunciation on this unpronounced copy is currently hidden */
+  copyPronunciationHidden?: boolean;
+  /** explicit per-copy / per-head override for copy pronunciation visibility */
+  copySpellOwn?: 'hide' | 'show';
   /** empty category (∅, t, PRO, pro, e) */
   empty?: boolean;
   /** trace or copy: the foot of a movement chain */

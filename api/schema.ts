@@ -25,7 +25,7 @@ const sourceSchema: Schema = { type: 'string', minLength: 1, maxLength: LIMITS.s
 export const buildSchema = object({
   mode: choice('manual', 'xbar'), chains: choice('copies', 'traces', 'multidominance'),
   xbar: object({ bar: choice('always', 'auto', 'never'), headLabel: choice('X', 'X0'), emptySpecs: bool, barStyle: choice('prime', 'bar'), expandWords: bool }),
-  chainArrows: bool, chainIndices: bool, headArrows: bool, showEmpty: bool, lexicalTree: bool,
+  chainArrows: bool, chainIndices: bool, headArrows: bool, hideCopyPronunciation: bool, showEmpty: bool, lexicalTree: bool,
   semantics: object({ show: bool, compute: bool, types: bool, rules: bool }),
 });
 const styleProperties: Record<string, Schema> = {};
@@ -34,7 +34,7 @@ for (const [key, value] of Object.entries(defaultStyle)) {
 }
 Object.assign(styleProperties, {
   font: choice(...Object.keys(FONT_FAMILIES)), fontSize: number(6, 96), padding: number(0, 160),
-  lineWidth: number(0, 20), wordLineWidth: number(0, 20), arrowWidth: number(0, 20), sheetWidth: number(0, 8192), sheetHeight: number(0, 8192),
+  lineWidth: number(0, 20), wordLineWidth: number(0, 20), lineLength: number(-60, 240), wordLineLength: number(-60, 240), arrowWidth: number(0, 20), sheetWidth: number(0, 8192), sheetHeight: number(0, 8192),
   linePattern: choice('solid', 'dashed', 'dotted'), wordLinePattern: choice('solid', 'dashed', 'dotted'), arrowPattern: choice('solid', 'dashed', 'dotted'), copyStyle: choice('regular', 'gray', 'strike', 'angle'),
 });
 export const styleSchema = object(styleProperties);

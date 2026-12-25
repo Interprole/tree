@@ -17,7 +17,7 @@ class Fail extends Error {
 
 const isWs = (c: string | undefined) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === ' ';
 const ID_RE = /[\p{L}\p{N}_\-.:]/u;
-const NODE_OPTS = new Set(['edge', 'width', 'edgeline', 'len', 'spread', 'size', 'wordsize', 'wordcolor', 'outline', 'wordoutline', 'wordedge', 'wordwidth', 'wordlen', 'wordline', 'sem', 'color', 'branch', 'link', 'to', 'spell', 'spellside', 'spellfail']);
+const NODE_OPTS = new Set(['edge', 'width', 'edgeline', 'len', 'spread', 'size', 'wordsize', 'wordcolor', 'outline', 'wordoutline', 'wordedge', 'wordwidth', 'wordlen', 'wordline', 'sem', 'color', 'branch', 'link', 'to', 'spell', 'spellside', 'spellfail', 'copyspell']);
 const LABEL_RE = /^(left|right|above|below)?"((?:[^"\\]|\\.)*)"(?:@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?))?/;
 
 /** side"text"@dx,dy at the start of s */
@@ -419,7 +419,7 @@ class Parser {
       } else if ((mm = /^(outline|wordoutline)="((?:[^"\\]|\\.)*)"/.exec(rest))) {
         mods[mm[1] as 'outline'] = mm[2].replace(/\\(["\\])/g, '$1');
         k += mm[0].length;
-      } else if ((mm = /^(edge|width|len|edgeline|size|wordsize|wordcolor|wordedge|wordwidth|wordlen|wordline)=(#?[^\s%]+)/.exec(rest))) {
+      } else if ((mm = /^(edge|width|len|edgeline|size|wordsize|wordcolor|wordedge|wordwidth|wordlen|wordline|copyspell)=(#?[^\s%]+)/.exec(rest))) {
         mods[mm[1] as 'edge' | 'width' | 'len'] = mm[2];
         k += mm[0].length;
       } else if (c === '{') {

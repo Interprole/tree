@@ -119,6 +119,7 @@ export interface PosMods {
   outline?: string;
   wordoutline?: string;
   wordedge?:string; wordwidth?:string; wordlen?:string; wordline?:string;
+  copyspell?: 'hide' | 'show';
   pronounce?: boolean;
   triangle?: boolean;
   /** colour of the whole position */

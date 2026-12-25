@@ -55,8 +55,8 @@ export function Inspector() {
         <div class="insp-empty">
           <p class="hint">Click a node, an arrow or a note on the tree to edit it here. Double-click a node to rename it.</p>
           <ul class="hint insp-keys">
-            <li><kbd>A</kbd> daughter · <kbd>S</kbd> sister · <kbd>P</kbd> mother</li>
-            <li><kbd>T</kbd> triangle · <kbd>M</kbd> arrow from here · <kbd>Del</kbd> delete</li>
+            <li><kbd>D</kbd> daughter · <kbd>S</kbd> sister · <kbd>M</kbd> mother</li>
+            <li><kbd>T</kbd> triangle · <kbd>W</kbd> arrow from here · <kbd>Del</kbd> delete</li>
             <li>Double-click an arrow to add a bend point</li>
           </ul>
         </div>
@@ -333,7 +333,7 @@ function NodePanel({ n }: { n: DNode }) {
         <Tool title={t('addSister')} icon={<ISister />} text="New sister" disabled={disabled || !n.parents.length} onClick={() => A.addSister(n)} />
         <Tool title="Remerge a constituent as daughter" icon={<ICopyNode />} text="Remerged daughter" disabled={disabled} onClick={()=>A.startPick('daughter',n)}/>
         <Tool title="Remerge a constituent as sister" icon={<ICopyNode />} text="Remerged sister" disabled={disabled||!n.parents.length} onClick={()=>A.startPick('sister',n)}/>
-        <Tool title="Add a mother above (P)" icon={<IMother />} text="Mother" disabled={disabled} onClick={() => A.addMother(n)} />
+        <Tool title="Add a mother above (M)" icon={<IMother />} text="Mother" disabled={disabled} onClick={() => A.addMother(n)} />
         <Tool
           title={scopeThis ? 'Triangle over this copy only (the other copies stay as they are)' : t('triangle')}
           icon={<ITriangle />}
@@ -342,7 +342,7 @@ function NodePanel({ n }: { n: DNode }) {
           active={scopeThis ? !!inst?.triangle : !!n.triangle || !!n.parents[0]?.triangle}
           onClick={() => A.toggleTriangle(n)}
         />
-        <Tool title="Draw an arrow from here, then click the target (M)" icon={<IArrowTool />} text="Arrow" onClick={() => A.startArrow(n)} />
+        <Tool title="Draw an arrow from here, then click the target (W)" icon={<IArrowTool />} text="Arrow" onClick={() => A.startArrow(n)} />
         <Tool title={t('delete')} icon={<ITrash />} text="Delete" danger disabled={disabled} onClick={() => A.deleteNode(n)} />
       </ToolRow>
 
@@ -395,10 +395,10 @@ function NodePanel({ n }: { n: DNode }) {
 
       <Group title="Copy and paste" hint="A pasted copy is a constituent of its own (its #ids are renamed), not one more position of the original">
         <div class="row wrap">
-          <button class="btn small" disabled={!n.src} onClick={() => A.copyNode(n) && showToast('Copied.')} title="Ctrl+C">
+          <button class="btn small" disabled={!n.src} onClick={() => A.copyNode(n, false, false, true) && showToast('Copied.')} title="Ctrl+C">
             Copy
           </button>
-          <button class="btn small" disabled={disabled || n.kind === 'leaf'} onClick={() => A.copyNode(n, true) && showToast('Copied as a linked branch: paste it anywhere, the copies stay in sync.')} title="Pasted, it stays linked: what changes inside one copy changes in all">
+          <button class="btn small" disabled={disabled || n.kind === 'leaf'} onClick={() => A.copyNode(n, true, false, true) && showToast('Copied as a linked branch: paste it anywhere, the copies stay in sync.')} title="Pasted, it stays linked: what changes inside one copy changes in all">
             Copy linked
           </button>
           <button class="btn small" disabled={disabled} onClick={() => A.cutNode(n)} title="Ctrl+X">
@@ -503,7 +503,7 @@ function ArrowPanel({ a, index }: { a: DArrow; index: number }) {
           )}
         </Group>
       )}
-      <button class="btn small" title="Swap source and target" onClick={() => A.reverseArrow(a)}>⇄ Reverse</button>
+      <button class="btn small" title="Swap source and target" onClick={() => M.reverseArrow(a)}>⇄ Reverse</button>
       <Group title="Shape">
         <p class="hint">
           {nVia ? `${nVia} bend point${nVia > 1 ? 's' : ''}: drag a round handle to move it, double-click it to remove it.` : 'Drag the round handle to bend the arrow. Double-click the arrow to add bend points.'}

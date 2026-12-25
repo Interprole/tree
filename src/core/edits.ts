@@ -1,6 +1,7 @@
 import type { AArrow, AChild, ADoc, ALabel, ALeaf, ANode, APosStyle, ARef, LabelSide, PosMods } from './ast';
+import { analyseLabel } from './modes';
 import { walkAst } from './parser';
-import { textCommandEnd } from './richtext';
+import { parseRich, textCommandEnd } from './richtext';
 
 /**
  * Canvas operations expressed as minimal edits of the source text. The text stays the single
@@ -86,7 +87,7 @@ function setModifiers(n: ANode, patch: Partial<Mods>): TextChange {
 }
 
 /** Set (or remove, with null) a node option: edge colour, edge width, length, spread, meaning colour. */
-export function setOption(n: ANode, key: 'edge' | 'width' | 'len' | 'spread' | 'sem' | 'link' | 'to' | 'spell' | 'spellside' | 'spellfail' | 'edgeline' | 'size' | 'wordsize' | 'wordcolor' | 'outline' | 'wordoutline' | 'wordedge' | 'wordwidth' | 'wordlen' | 'wordline', value: string | null): Edit {
+export function setOption(n: ANode, key: 'edge' | 'width' | 'len' | 'spread' | 'sem' | 'link' | 'to' | 'spell' | 'spellside' | 'spellfail' | 'edgeline' | 'size' | 'wordsize' | 'wordcolor' | 'outline' | 'wordoutline' | 'wordedge' | 'wordwidth' | 'wordlen' | 'wordline' | 'copyspell', value: string | null): Edit {
   const opts = { ...(n.opts ?? {}) };
   if (value === null || value === '') delete opts[key];
   else opts[key] = value;
@@ -152,12 +153,18 @@ export function renameLeaf(l: ALeaf, text: string): Edit {
   return { changes: [{ from: l.span.from, to: l.span.to, insert: ins }], select: { from: l.span.from, to: l.span.from + ins.length } };
 }
 
-export function addChild(n: ANode | ALeaf, label = 'X'): Edit {
+export function addChild(n: ANode | ALeaf, label = 'X', side: 'before' | 'after' = 'after'): Edit {
   if (n.kind === 'leaf') {
     // a terminal gets a daughter: it becomes a node labelled with its text
     const ins = `[${n.text} [${label}]]`;
     const at = n.span.from + n.text.length + 3;
     return { changes: [{ from: n.span.from, to: n.span.to, insert: ins }], select: { from: at, to: at + label.length } };
+  }
+  if (side === 'before' && n.children.length > 0) {
+    const first = n.children[0];
+    const at = first.kind === 'leaf' ? first.fullSpan.from : first.span.from;
+    const ins = `[${label}] `;
+    return { changes: [{ from: at, to: at, insert: ins }], select: { from: at + 1, to: at + 1 + label.length } };
   }
   const at = n.span.to - 1;
   const ins = ` [${label}]`;
@@ -258,7 +265,49 @@ export function setRefText(r: ARef, text: string | null): Edit {
   return { changes: [{ from: r.span.from, to: r.span.to, insert: refToken({ ...r, pronounce, text: t || undefined }) }] };
 }
 
-export function addSister(n: ANode | ALeaf, label = 'X'): Edit {
+function isStructuralPhrase(n: AChild, doc?: ADoc, seen = new Set<string>()): boolean {
+  if (n.kind === 'leaf') return false;
+  if (n.kind === 'ref') {
+    if (seen.has(n.id)) return false;
+    const def = doc?.ids.get(n.id);
+    return def ? isStructuralPhrase(def, doc, new Set([...seen, n.id])) : false;
+  }
+  return !!n.triangle || n.children.some((c) => c.kind === 'node' || c.kind === 'ref');
+}
+
+function isPhrasalDaughter(c: AChild, other: AChild, doc?: ADoc, seen = new Set<string>()): boolean {
+  if (isStructuralPhrase(c, doc, seen)) return true;
+  if (c.kind === 'leaf') return false;
+  if (c.kind === 'ref') {
+    if (seen.has(c.id)) return false;
+    const def = doc?.ids.get(c.id);
+    return def ? isPhrasalDaughter(def, other, doc, new Set([...seen, c.id])) : false;
+  }
+  if (other.kind === 'leaf') return true;
+  const level = analyseLabel(parseRich(c.label, { primes: true })).level;
+  return level === 'P' || level === 1 || level === 2;
+}
+
+/** Choose left ('before') or right ('after') when adding a sister to a phrasal constituent. */
+export function smartInsertSide(sibling: AChild, doc?: ADoc): 'before' | 'after' {
+  if (!isStructuralPhrase(sibling, doc)) return 'after';
+  const target = sibling.kind === 'ref' ? doc?.ids.get(sibling.id) : sibling.kind === 'node' ? sibling : undefined;
+  if (target && target.children.length === 2) {
+    const [a, b] = target.children;
+    const pa = isPhrasalDaughter(a, b, doc);
+    const pb = isPhrasalDaughter(b, a, doc);
+    if (pa && !pb) return 'after';
+    if (!pa && pb) return 'before';
+  }
+  return 'before';
+}
+
+export function addSister(n: ANode | ALeaf, label = 'X', side: 'before' | 'after' = 'after'): Edit {
+  if (side === 'before') {
+    const at = n.kind === 'leaf' ? n.fullSpan.from : n.span.from;
+    const ins = `[${label}] `;
+    return { changes: [{ from: at, to: at, insert: ins }], select: { from: at + 1, to: at + 1 + label.length } };
+  }
   const at = n.kind === 'leaf' ? n.fullSpan.to : n.span.to;
   const ins = ` [${label}]`;
   return { changes: [{ from: at, to: at, insert: ins }], select: { from: at + 2, to: at + 2 + label.length } };
@@ -402,7 +451,7 @@ export function posStyleLine(id: string, occ: number, m: PosMods): string | null
   if (m.edge) parts.push('edge=' + m.edge);
   if (m.width) parts.push('width=' + m.width);
   if (m.len) parts.push('len=' + m.len);
-  for (const key of ['wordedge','wordwidth','wordlen','wordline','edgeline', 'size', 'wordsize', 'wordcolor', 'outline', 'wordoutline'] as const) if (m[key] !== undefined) parts.push(key + '=' + (key.endsWith('outline') ? JSON.stringify(m[key]) : m[key]));
+  for (const key of ['wordedge','wordwidth','wordlen','wordline','edgeline', 'size', 'wordsize', 'wordcolor', 'outline', 'wordoutline', 'copyspell'] as const) if (m[key] !== undefined) parts.push(key + '=' + (key.endsWith('outline') ? JSON.stringify(m[key]) : m[key]));
   if (m.features?.length) parts.push(`{${m.features.join(', ')}}`);
   for (const n of m.notes ?? []) if (n.text.trim()) parts.push('&' + labelToken(n));
   if (m.text !== undefined) parts.push(`"${m.text.replace(/"/g, "''")}"`);

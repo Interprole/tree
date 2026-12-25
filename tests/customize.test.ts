@@ -1,11 +1,13 @@
 import { beforeEach, expect, test } from 'vitest';
 import { dropSlots } from '../src/core/drop';
-import { buildScene } from '../src/core/scene';
+import { buildScene, scaleStyle } from '../src/core/scene';
 import { approxMeasure } from '../src/core/measure';
 import { defaultStyle } from '../src/core/style';
-import { clearElementOverrides, applyStyle } from '../src/overrides';
-import { activeId, addTree, appearanceScope, canvasSettings, restore, snapshot, source, sources, style, tree as active, trees } from '../src/state';
-import { copyScope, moveNode, nodeByKey, setOption } from '../src/actions';
+import { layoutTree } from '../src/core/layout';
+import { exportForest } from '../src/core/latex';
+import { clearElementOverrides, applyBuild, applyStyle } from '../src/overrides';
+import { activeId, addTree, appearanceScope, build, canvasSettings, restore, snapshot, source, sources, style, tree as active, trees } from '../src/state';
+import { copyScope, moveNode, nodeByKey, setCopyPronunciation, setOption } from '../src/actions';
 import { overridePolicy } from '../src/ask';
 import { tree } from './helpers';
 
@@ -161,4 +163,180 @@ test('an explicit expression colour at a silent position overrides its gray copy
   const lower=t.nodes.find(n=>n.chainRef?.id==='d'&&n.chainRef.occ===2)!;
   const picture=buildScene(t,defaultStyle,approxMeasure);
   expect(picture.prims.find(p=>p.t==='text'&&p.node===lower.children[0].key&&p.role==='leaf')).toMatchObject({color:'blue'});
+});
+
+test('node and expression line lengths apply independently, scale, export to forest, and survive save/restore',()=>{
+  const t=tree('[S [N word]]');
+  const base=layoutTree(t,defaultStyle,approxMeasure);
+  const moreNode=layoutTree(t,{...defaultStyle,lineLength:20},approxMeasure);
+  const moreWord=layoutTree(t,{...defaultStyle,wordLineLength:15},approxMeasure);
+  const negWord=layoutTree(t,{...defaultStyle,wordLineLength:-5},approxMeasure);
+  const aligned=layoutTree(tree('[S [A [B word]] [C c]]'),{...defaultStyle,leavesAtBottom:true,lineLength:10,wordLineLength:12},approxMeasure);
+  const root=t.root,n=root.children[0],w=n.children[0];
+  expect(moreNode.nodes.get(n)!.y-base.nodes.get(n)!.y).toBe(20);
+  expect(moreNode.nodes.get(w)!.y-moreNode.nodes.get(n)!.y).toBe(base.nodes.get(w)!.y-base.nodes.get(n)!.y);
+  expect(moreWord.nodes.get(n)!.y-base.nodes.get(n)!.y).toBe(0);
+  expect(moreWord.nodes.get(w)!.y-moreWord.nodes.get(n)!.y).toBe(base.nodes.get(w)!.y-base.nodes.get(n)!.y+15);
+  expect(negWord.nodes.get(w)!.y-negWord.nodes.get(n)!.y).toBe(base.nodes.get(w)!.y-base.nodes.get(n)!.y-5);
+  const alignedLeaves=[...aligned.nodes.entries()].filter(([k])=>k.kind==='leaf').map(([,v])=>v.y);
+  expect(alignedLeaves[0]).toBe(alignedLeaves[1]);
+
+  const scaled=scaleStyle({...defaultStyle,lineLength:10,wordLineLength:6},2);
+  expect(scaled.lineLength).toBe(20);
+  expect(scaled.wordLineLength).toBe(12);
+
+  const forest=exportForest(t,{...defaultStyle,lineLength:12,wordLineLength:8},moreNode,false);
+  expect(forest).toContain('l+=');
+
+  restore({s:'[S [N word]]'});
+  style.value={...style.value,lineLength:14,wordLineLength:9};
+  const saved=snapshot(true);
+  restore(saved);
+  expect(style.value).toMatchObject({lineLength:14,wordLineLength:9});
+});
+
+test('lineLength and wordLineLength clear only their own private overrides at tree and canvas scopes',async()=>{
+  const text='[S [A#a;len=12;wordlen=7 a] #a]\n#a/2: len=15 wordlen=9';
+  const clearedNode=clearElementOverrides(text,['lineLength']);
+  expect(clearedNode).not.toMatch(/(?:;|\s)len=/);
+  expect(clearedNode).toContain(';wordlen=7');
+  expect(clearedNode).toContain(' wordlen=9');
+  const clearedWord=clearElementOverrides(text,['wordLineLength']);
+  expect(clearedWord).not.toMatch(/(?:;|\s)wordlen=/);
+  expect(clearedWord).toContain(';len=12');
+  expect(clearedWord).toContain(' len=15');
+
+  restore({s:'[S [A#a;len=12;wordlen=7 a] #a]'});
+  const second=addTree('[X;len=20;wordlen=5 x]');
+  appearanceScope.value='canvas';
+  overridePolicy.value='keep';
+  applyStyle({lineLength:30});
+  await new Promise(r=>setTimeout(r,0));
+  expect(source.value).toContain(';len=20');
+
+  overridePolicy.value='replace';
+  applyStyle({lineLength:30});
+  await new Promise(r=>setTimeout(r,0));
+  expect(source.value).not.toContain(';len=20');
+  expect(source.value).toContain(';wordlen=5');
+  expect(trees.value.find(e=>e.id===second)!.style.lineLength).toBe(30);
+});
+
+test('hideCopyPronunciation and copyspell hide/show matching expressions with correct precedence',()=>{
+  const src='[CP [DP#wh what] [C\' [C did] [TP [DP you] [VP [V see] #wh]]]]';
+  const shown=tree(src);
+  const lowerShown=shown.nodes.find(n=>n.chainRef?.id==='wh'&&n.chainRef.occ===2)!;
+  expect(lowerShown.hasCopyPronunciation).toBe(true);
+  expect(lowerShown.copyPronunciationHidden).toBe(false);
+  expect(lowerShown.children).toHaveLength(1);
+
+  const hidden=tree(src,{hideCopyPronunciation:true});
+  const lowerHidden=hidden.nodes.find(n=>n.chainRef?.id==='wh'&&n.chainRef.occ===2)!;
+  expect(lowerHidden.hasCopyPronunciation).toBe(true);
+  expect(lowerHidden.copyPronunciationHidden).toBe(true);
+  expect(lowerHidden.children).toHaveLength(0);
+
+  // Per-copy override wins over tree setting in both directions
+  const perHide=tree(src+'\n#wh/2: copyspell=hide',{hideCopyPronunciation:false});
+  const ph=perHide.nodes.find(n=>n.chainRef?.id==='wh'&&n.chainRef.occ===2)!;
+  expect(ph.copyPronunciationHidden).toBe(true);
+  expect(ph.copySpellOwn).toBe('hide');
+  expect(ph.children).toHaveLength(0);
+
+  const perShow=tree(src+'\n#wh/2: copyspell=show',{hideCopyPronunciation:true});
+  const ps=perShow.nodes.find(n=>n.chainRef?.id==='wh'&&n.chainRef.occ===2)!;
+  expect(ps.copyPronunciationHidden).toBe(false);
+  expect(ps.copySpellOwn).toBe('show');
+  expect(ps.children).toHaveLength(1);
+
+  // Chain-level option applies to all unpronounced copies unless a copy overrides it
+  const chainSrc='[CP [DP#wh;copyspell=hide what] [TP #wh [VP [V see] #wh]]]\n#wh/2: copyspell=show';
+  const chainTree=tree(chainSrc,{hideCopyPronunciation:false});
+  const [,c2,c3]=chainTree.nodes.filter(n=>n.chainRef?.id==='wh');
+  expect(c2.copyPronunciationHidden).toBe(false);
+  expect(c2.children).toHaveLength(1);
+  expect(c3.copyPronunciationHidden).toBe(true);
+  expect(c3.children).toHaveLength(0);
+
+  // Complex phrase, reversed chain, and triangle copies lay out cleanly when hidden
+  for(const s of [
+    '[CP [DP#wh [D which] [N book]] [VP [V see] #wh]]',
+    '[CP [DP#wh? what] [VP [V see] #wh!]]',
+    '[CP [DP#wh ^ [D the] [N cat]] [VP [V see] #wh]]',
+  ]) {
+    const t=tree(s,{hideCopyPronunciation:true});
+    const silent=t.nodes.find(n=>n.chainRef?.id==='wh'&&n.copy)!;
+    expect(silent.copyPronunciationHidden).toBe(true);
+    expect(buildScene(t,defaultStyle,approxMeasure).prims.length).toBeGreaterThan(0);
+  }
+
+  // Traces and custom pronunciation on the overt copy are not treated as matching copy pronunciation
+  const traced=tree(src,{chains:'traces',hideCopyPronunciation:true});
+  expect(traced.nodes.some(n=>n.trace&&n.hasCopyPronunciation)).toBe(false);
+  const custom=tree('[CP [DP#wh? who] [VP [V see] #wh"whom"]]',{hideCopyPronunciation:true});
+  const upperCustom=custom.nodes.find(n=>n.chainRef?.id==='wh'&&n.chainRef.occ===1)!;
+  expect(upperCustom.hasCopyPronunciation).toBeFalsy();
+  expect(upperCustom.children).toHaveLength(1);
+});
+
+test('head movement copy pronunciation hides only when matching landing head',()=>{
+  const tHidden=tree('[TP [T#t;spell="\\\\empty"] [VP [V#v;to=t sing]]]',{hideCopyPronunciation:true});
+  const vHidden=tHidden.nodes.find(n=>n.id==='v')!;
+  expect(vHidden.struck).toBe(true);
+  expect(vHidden.hasCopyPronunciation).toBe(true);
+  expect(vHidden.copyPronunciationHidden).toBe(true);
+  expect(vHidden.children).toHaveLength(0);
+
+  const tShown=tree('[TP [T#t;spell="\\\\empty"] [VP [V#v;to=t;copyspell=show sing]]]',{hideCopyPronunciation:true});
+  const vShown=tShown.nodes.find(n=>n.id==='v')!;
+  expect(vShown.copyPronunciationHidden).toBe(false);
+  expect(vShown.children).toHaveLength(1);
+
+  // 3-step V -> v -> T: v receives V's overt leaf 'walk', which matches landing head T ('walk+-ed')
+  const three=tree('[TP [T#t -ed] [vP [v#vl;to=t \\empty] [VP [V#v;to=vl walk]]]]',{hideCopyPronunciation:true});
+  const vRoot=three.nodes.find(n=>n.id==='v')!;
+  const vLight=three.nodes.find(n=>n.id==='vl')!;
+  expect(vRoot.copyPronunciationHidden).toBe(true);
+  expect(vRoot.children).toHaveLength(0);
+  expect(vLight.copyPronunciationHidden).toBe(true);
+  expect(vLight.children).toHaveLength(0);
+
+  // Standalone \empty head moving into an overt head does not match overt landing parts
+  const emptyToOvert=tree('[TP [T#t -ed] [vP [v#vl;to=t \\empty]]]',{hideCopyPronunciation:true});
+  const vlEmpty=emptyToOvert.nodes.find(n=>n.id==='vl')!;
+  expect(vlEmpty.hasCopyPronunciation).toBeFalsy();
+  expect(vlEmpty.children).toHaveLength(1);
+});
+
+test('hideCopyPronunciation respects Ask/Keep/Replace across tree and canvas scopes and setCopyPronunciation',async()=>{
+  restore({s:'[CP [DP#wh what] [VP [V see] #wh]]\n#wh/2: copyspell=show'});
+  const second=addTree('[CP [DP#d;copyspell=hide what] [VP [V see] #d]]');
+  appearanceScope.value='canvas';
+  overridePolicy.value='keep';
+  applyBuild({hideCopyPronunciation:true});
+  await new Promise(r=>setTimeout(r,0));
+  expect(source.value).toContain(';copyspell=hide');
+  const first=trees.value.find(e=>e.id!==second)!;
+  expect(sources.value[first.srcId]).toContain('copyspell=show');
+
+  overridePolicy.value='replace';
+  applyBuild({hideCopyPronunciation:false});
+  await new Promise(r=>setTimeout(r,0));
+  expect(build.value.hideCopyPronunciation).toBe(false);
+  expect(source.value).not.toContain(';copyspell=');
+  expect(sources.value[first.srcId]).not.toContain('copyspell=');
+
+  // setCopyPronunciation writes per-copy or chain-level override and clears when matching inherited
+  copyScope.value='this';
+  const copy2=active.value!.nodes.find(n=>n.chainRef?.id==='d'&&n.chainRef.occ===2)!;
+  setCopyPronunciation(copy2,true);
+  expect(source.value).toContain('#d/2: copyspell=hide');
+  setCopyPronunciation(copy2,false);
+  expect(source.value).not.toContain('copyspell=');
+
+  copyScope.value='all';
+  setCopyPronunciation(active.value!.nodes.find(n=>n.chainRef?.id==='d'&&n.chainRef.occ===2)!,true);
+  expect(source.value).toContain(';copyspell=hide');
+  setCopyPronunciation(active.value!.nodes.find(n=>n.chainRef?.id==='d'&&n.chainRef.occ===2)!,null);
+  expect(source.value).not.toContain(';copyspell=');
 });

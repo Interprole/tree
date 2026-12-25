@@ -96,3 +96,56 @@ describe('drag-and-drop error protection', () => {
     expect(tree.value).toBeTruthy();
   });
 });
+
+describe('clipboard sync guard and copy/paste isolation', () => {
+  test('copyNode/copyTree keep unsyncedClip available until markClipSynced', async () => {
+    const A = await import('../src/actions');
+    const { activeId } = await import('../src/state');
+    restore({ s: '[CP [DP#wh what] [VP [V see] #wh]]' });
+    const c = A.copyNode(tree.value!.root, false, false, true);
+    expect(c).toBeTruthy();
+    expect(A.unsyncedClip()).toEqual(c);
+    // Repeated reads do not drop the guard before clipboard sync completes
+    expect(A.unsyncedClip()).toEqual(c);
+    A.markClipSynced();
+    expect(A.unsyncedClip()).toBeNull();
+
+    const tc = A.copyTree(activeId.value);
+    expect(tc).toBeTruthy();
+    expect(A.unsyncedClip()).toEqual(tc);
+    expect(A.clipText(tc!)).not.toContain('previously copied');
+    A.markClipSynced();
+  });
+
+  test('pasting a copied ref branch as a new tree expands standalone without renaming IDs against old tree', async () => {
+    const A = await import('../src/actions');
+    const { sources, trees } = await import('../src/state');
+    restore({ s: '[CP [DP#wh what] [VP#vp [V see] #wh]]' });
+    const vp = tree.value!.nodes.find((n) => n.id === 'vp')!;
+    const c = A.copyNode(vp);
+    expect(c?.standalone).toBeTruthy();
+    const prevCount = trees.value.length;
+    expect(A.paste(c, null)).toBe(true);
+    expect(trees.value).toHaveLength(prevCount + 1);
+    const added = trees.value[trees.value.length - 1];
+    const addedSrc = sources.value[added.srcId];
+    expect(addedSrc).toContain('#vp');
+    expect(addedSrc).not.toContain('#vp2');
+    expect(addedSrc).toContain('[DP what]');
+    expect(addedSrc).not.toContain('#wh');
+  });
+
+  test('duplicateNode preserves previous clip.value and clipFromText accepts % comment prefix', async () => {
+    const A = await import('../src/actions');
+    restore({ s: '[S [NP Alice] [VP runs]]' });
+    const np = tree.value!.root.children[0];
+    const vp = tree.value!.root.children[1];
+    const saved = A.copyNode(np);
+    A.duplicateNode(vp);
+    expect(A.clip.value).toEqual(saved);
+
+    const parsed = A.clipFromText('% note\n[TP [DP#d she] [VP sleeps]]\n#d -> #d');
+    expect(parsed?.text).toBe('[TP [DP#d she] [VP sleeps]]');
+    expect(parsed?.ids).toContain('d');
+  });
+});

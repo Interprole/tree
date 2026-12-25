@@ -92,6 +92,11 @@ export function fontFor(n: DNode, style: TreeStyle): FontSpec {
     : { font: style.font, size: n.fontSize ?? style.fontSize, bold: style.nodeBold };
 }
 
+export function edgeLenFor(n: DNode, root: DNode, style: TreeStyle): number {
+  if (n === root) return n.edgeLen ?? 0;
+  return n.edgeLen ?? (n.kind === 'leaf' ? style.wordLineLength : style.lineLength);
+}
+
 export function displayLabel(n: DNode, style: TreeStyle): Runs {
   if (n.copy && style.copyStyle === 'angle' && n.kind === 'leaf') {
     return [{ text: '⟨' }, ...n.label, { text: '⟩' }];
@@ -371,7 +376,7 @@ export function layoutTree(tree: DTree, style: TreeStyle, measure: Measure): Lay
           domainNodes.push({ node: q, x, y: rowTops[row.get(q)!] + extraY, row: row.get(q)!, block: blocks.get(q)! });
           const qs = q === n ? { offsets } : subs.get(q);
           if (!qs) return;
-          for (const [c, childX] of qs.offsets) gather(c, x + childX, extraY + (c.edgeLen ?? 0), seen);
+          for (const [c, childX] of qs.offsets) gather(c, x + childX, extraY + edgeLenFor(c, tree.root, style), seen);
         };
         gather(n, 0, 0);
         const ellipse = domainEllipse(domainNodes, style);
@@ -558,18 +563,28 @@ export function layoutTree(tree: DTree, style: TreeStyle, measure: Measure): Lay
       for (const mo of mothers) segs.push({ x1: mo.x, y1: attachBottom(mo), x2: ls.x, y2: attachTop(ls) });
     }
 
-    // ---- per-node extra edge length (;len=): the node and everything below it move down
-    if (nodes.some((n) => n.edgeLen)) {
-      const shifted = new Set<DNode>();
-      const shift = (n: DNode, acc: number) => {
-        if (shifted.has(n)) return;
-        shifted.add(n);
-        const total = acc + (n.edgeLen ?? 0);
+    // ---- per-node extra edge length (;len= / style.lineLength / style.wordLineLength): the node and everything below it move down
+    if (style.lineLength || style.wordLineLength || nodes.some((n) => n.edgeLen)) {
+      const accShift = new Map<DNode, number>();
+      const nonLeaves = order.filter((n) => n.kind !== 'leaf');
+      const leaves = order.filter((n) => n.kind === 'leaf');
+      for (const n of style.leavesAtBottom ? nonLeaves : order) {
+        const base = n === tree.root || !n.parents.length ? 0 : Math.max(...n.parents.map((p) => accShift.get(p) ?? 0));
+        const total = base + edgeLenFor(n, tree.root, style);
+        accShift.set(n, total);
         const ln = lnodes.get(n);
         if (ln && total) ln.y += total;
-        for (const c of n.children) shift(c, total);
-      };
-      shift(tree.root, 0);
+      }
+      if (style.leavesAtBottom) {
+        const parentShifts = leaves.flatMap((n) => n.parents.map((p) => accShift.get(p) ?? 0));
+        const maxParentShift = parentShifts.length ? Math.max(...parentShifts) : 0;
+        for (const n of leaves) {
+          const total = maxParentShift + edgeLenFor(n, tree.root, style);
+          accShift.set(n, total);
+          const ln = lnodes.get(n);
+          if (ln && total) ln.y += total;
+        }
+      }
     }
 
     // ---- edges

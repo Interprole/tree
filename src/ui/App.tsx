@@ -9,7 +9,7 @@ import { examples } from '../examples';
 import { copyText } from '../export';
 import { t } from '../i18n';
 import {
-  activateTree, activeId, addTree, arrowSource, build, canGoBackFromExample, error, goBackFromExample, linkedIds, mobileTab, modal, paneWidths, pick, relationOf, removeTree, renameTree, requestLabelFocus, scene, selection, shareUrl, showToast, sideTab, source, theme, toast, tool, tree, unlinkTree,
+  activateTree, activeId, addTree, appearanceScope, arrowSource, build, canGoBackFromExample, error, goBackFromExample, linkedIds, mobileTab, modal, paneWidths, pick, relationOf, removeTree, renameTree, requestLabelFocus, scene, selection, shareUrl, showToast, sideTab, source, theme, toast, tool, tree, unlinkTree,
 } from '../state';
 import { Canvas, canvasApi } from './Canvas';
 import { Seg } from './controls';
@@ -95,17 +95,30 @@ function useShortcuts() {
     let sister = false;
     const busy = (e: Event) => modal.value !== null || isTyping(e as KeyboardEvent) || hasSelectedTextOutsideCanvas();
     const onCopy = (e: ClipboardEvent) => {
-      if (busy(e) || selection.value?.kind !== 'node') return;
-      const c = A.copyNode();
+      if ((e.target as HTMLElement | null)?.dataset?.internalCopy) return;
+      if (busy(e)) {
+        A.markClipSynced();
+        return;
+      }
+      const targetNode =
+        selection.value?.kind === 'node'
+          ? A.selectedNode()
+          : e.type === 'copy' && !selection.value && (codeSelection.value || appearanceScope.value === 'tree')
+            ? tree.value?.root ?? null
+            : null;
+      if (!targetNode) return;
+      const c = A.copyNode(targetNode);
       if (!c) return;
       e.preventDefault();
       e.clipboardData?.setData('text/plain', A.clipText(c));
+      A.markClipSynced();
       if (e.type === 'cut') A.deleteNode();
       else showToast('Copied: Ctrl+V pastes it as a daughter, Ctrl+Shift+V as a sister, or as a new tree when nothing is selected.');
     };
     const onPaste = (e: ClipboardEvent) => {
       if (busy(e)) return;
-      const c = A.clipFromText(e.clipboardData?.getData('text/plain') ?? '') ?? A.clip.value;
+      const unsynced = A.unsyncedClip();
+      const c = unsynced ?? A.clipFromText(e.clipboardData?.getData('text/plain') ?? '') ?? A.clip.value;
       if (!c) return;
       e.preventDefault();
       A.paste(c, A.selectedNode(), sister ? 'sister' : 'daughter');
@@ -114,15 +127,18 @@ function useShortcuts() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && keyOf(e).toLowerCase() === 'v') sister = e.shiftKey;
     };
+    const onFocus = () => A.markClipSynced();
     window.addEventListener('copy', onCopy);
     window.addEventListener('cut', onCopy);
     window.addEventListener('paste', onPaste);
     window.addEventListener('keydown', onKey, true);
+    window.addEventListener('focus', onFocus);
     return () => {
       window.removeEventListener('copy', onCopy);
       window.removeEventListener('cut', onCopy);
       window.removeEventListener('paste', onPaste);
       window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('focus', onFocus);
     };
   }, []);
   useEffect(() => {
@@ -176,7 +192,7 @@ function useShortcuts() {
       if (key === '-' || key === '_') return handled(), canvasApi.zoomOut?.();
       if (key === '0' || key === 'f') return handled(), canvasApi.fit?.();
       if (key === 'v') return handled(), (tool.value = 'select');
-      if (key === 'w') return handled(), (tool.value = 'arrow');
+      if (key === 'w') return handled(), sel?.kind === 'node' ? A.startArrow() : (tool.value = 'arrow');
       if (sel?.kind === 'arrow' && (key === 'Delete' || key === 'Backspace')) {
         const a = A.selectedArrow();
         return handled(), a && M.deleteArrow(a);
@@ -191,6 +207,7 @@ function useShortcuts() {
           handled();
           requestLabelFocus(sel.key);
           break;
+        case 'm':
         case 'p':
           handled();
           A.addMother();
@@ -200,6 +217,7 @@ function useShortcuts() {
           handled();
           A.deleteNode();
           break;
+        case 'd':
         case 'a':
           handled();
           A.addChild();
@@ -211,10 +229,6 @@ function useShortcuts() {
         case 't':
           handled();
           A.toggleTriangle();
-          break;
-        case 'm':
-          handled();
-          A.startArrow();
           break;
         case 'ArrowUp':
           handled();
@@ -456,6 +470,9 @@ function TreeTabs() {
                   <small>Give this tree its own code again.</small>
                 </button>
               )}
+              <button role="menuitem" onClick={() => ((menu.value = null), A.copyTree(e.id))}>
+                <strong>Copy tree</strong>
+              </button>
               <button role="menuitem" onClick={() => ((menu.value = null), (editing.value = e.id))}>
                 <strong>Rename</strong>
               </button>

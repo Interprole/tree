@@ -75,6 +75,13 @@ export function ChainOptions() {
           { v: 'angle', label: '⟨Angle brackets⟩' },
         ]} />
       )}
+      <Toggle
+        label="Hide pronunciation on unpronounced copies"
+        hint="Hide expressions on unpronounced copies when they match the pronounced copy"
+        checked={b.hideCopyPronunciation}
+        reset={rb('hideCopyPronunciation')}
+        onChange={(v) => setBuild({ hideCopyPronunciation: v })}
+      />
       {b.chains !== 'multidominance' && <Toggle label="Arrows for phrasal movement" hint="Arrows between the copies of a chain (just-arrows stay)" checked={b.chainArrows} reset={rb('chainArrows')} onChange={(v) => setBuild({ chainArrows: v })} />}
       <Toggle label="Movement indices (DPᵢ … tᵢ)" checked={b.chainIndices} reset={rb('chainIndices')} onChange={(v) => setBuild({ chainIndices: v })} />
       <Toggle label="Arrows for head movement" hint="Without them, head movement still shows: the struck source and the complex head (V+v); just-arrows stay" checked={b.headArrows} reset={rb('headArrows')} onChange={(v) => setBuild({ headArrows: v })} />
@@ -332,6 +339,7 @@ export function SettingsPanel({hideScope=false}:{hideScope?:boolean}) {
         <Seg label="Line pattern" value={s.linePattern} reset={rs('linePattern')} onChange={v=>setStyle({linePattern:v})} options={[{v:'solid',label:'Solid'},{v:'dashed',label:'Dashed'},{v:'dotted',label:'Dotted'}]}/>
 
         <Slider label={t('lineWidth')} value={s.lineWidth} min={0.4} max={4} step={0.1} unit="px" reset={rs('lineWidth')} onInput={(v) => setStyle({ lineWidth: v })} />
+        <Slider label={t('lineLength')} value={s.lineLength} min={-20} max={80} step={1} unit="px" reset={rs('lineLength')} onInput={(v) => setStyle({ lineLength: v })} />
         <div class="colors">
           <ColorField label={t('lineColor')} value={s.lineColor} reset={rs('lineColor')} onChange={(v) => setStyle({ lineColor: v })} />
         </div>
@@ -340,6 +348,7 @@ export function SettingsPanel({hideScope=false}:{hideScope?:boolean}) {
       <Section title="Lines to expressions">
         <Seg label="Line pattern" value={s.wordLinePattern} reset={rs('wordLinePattern')} onChange={v=>setStyle({wordLinePattern:v})} options={[{v:'solid',label:'Solid'},{v:'dashed',label:'Dashed'},{v:'dotted',label:'Dotted'}]}/>
         <Slider label={t('lineWidth')} value={s.wordLineWidth} min={0.4} max={4} step={0.1} unit="px" reset={rs('wordLineWidth')} onInput={v=>setStyle({wordLineWidth:v})}/>
+        <Slider label={t('lineLength')} value={s.wordLineLength} min={-20} max={80} step={1} unit="px" reset={rs('wordLineLength')} onInput={v=>setStyle({wordLineLength:v})}/>
         <div class="colors"><ColorField label={t('lineColor')} value={s.wordLineColor} reset={rs('wordLineColor')} onChange={v=>setStyle({wordLineColor:v})}/></div>
         <Toggle label={t('handDrawn')} checked={s.wordHandDrawn} reset={rs('wordHandDrawn')} onChange={v=>setStyle({wordHandDrawn:v})}/>
       </Section>

@@ -34,6 +34,8 @@ export interface BuildOptions {
   chainIndices: boolean;
   /** draw the arrows of head movement (without them, V+v and the struck source still show it) */
   headArrows: boolean;
+  /** hide matching pronunciation on unpronounced copies (chains and moved heads) */
+  hideCopyPronunciation: boolean;
   /** show null heads/specifiers (∅) */
   showEmpty: boolean;
   /** Lexical entries use a bidirectional lexical correspondence arrow. */
@@ -48,6 +50,7 @@ export const defaultBuildOptions: BuildOptions = {
   chainArrows: true,
   chainIndices: false,
   headArrows: true,
+  hideCopyPronunciation: false,
   showEmpty: true,
   semantics: { show: true, compute: true, types: false, rules: true },
 };
@@ -202,16 +205,7 @@ export function buildTree(doc: ADoc, opts: BuildOptions = defaultBuildOptions): 
   };
 
   let root = mk(doc.root, 'n');
-  for (const parent of collectNodes(root)) if (parent.src?.kind === 'node') for (const child of parent.children) if (child.kind === 'leaf') {
-    const o = parent.src.opts ?? {};
-    if (o.wordsize && Number.isFinite(+o.wordsize) && +o.wordsize > 0) child.fontSize = +o.wordsize;
-    if (o.wordcolor) child.color = o.wordcolor;
-    if(o.wordedge)child.edgeColor=o.wordedge;
-    if(o.wordwidth!==undefined&&Number.isFinite(+o.wordwidth))child.edgeWidth=+o.wordwidth;
-    if(o.wordlen!==undefined&&Number.isFinite(+o.wordlen))child.edgeLen=+o.wordlen;
-    if(['solid','dashed','dotted'].includes(o.wordline))child.edgeLine=o.wordline as DNode['edgeLine'];
-    child.outlines = parseOutlines(o.wordoutline);
-  }
+  for (const parent of collectNodes(root)) for (const child of parent.children) applyWordOpts(parent, child);
   relink(root);
   propagateStyles(root);
 
@@ -297,7 +291,7 @@ export function buildTree(doc: ADoc, opts: BuildOptions = defaultBuildOptions): 
   }
 
   const moves: DArrow[] = [...[...legacy], ...silentMoves, ...headMoves.map((m) => ({ from: m.from, to: m.to, head: 'end' as const, line: 'solid' as const, route: 'under' as const, labels: [], bend: [0, 0] as [number, number] }))];
-  const moved = applyHeadMovement(moves);
+  const moved = applyHeadMovement(moves, opts);
   // older head-movement arrows follow the switch too (unless marked visible)
   if (!opts.headArrows) for (let i = arrows.length - 1; i >= 0; i--) if (moved.has(arrows[i]) && legacy.has(arrows[i]) && !arrows[i].src?.visible) arrows.splice(i, 1);
   if (opts.semantics.show) {
@@ -307,7 +301,8 @@ export function buildTree(doc: ADoc, opts: BuildOptions = defaultBuildOptions): 
       if (n.sem?.rule && !opts.semantics.rules) n.sem = { ...n.sem, rule: undefined };
     }
   } else for (const n of collectNodes(root)) delete n.sem;
-  return { root, arrows, nodes };
+  const finalNodes = relink(root);
+  return { root, arrows, nodes: finalNodes };
 }
 
 /* ------------------------------------------------------------ chains */
@@ -536,6 +531,25 @@ function resolveChains(root: DNode, occFlags: Map<ANode, Map<DNode, OccInfo>>, o
         if(L?.wordline&&['solid','dashed','dotted'].includes(L.wordline))child.edgeLine=L.wordline as DNode['edgeLine'];
         if (L?.wordoutline !== undefined) child.outlines = parseOutlines(L.wordoutline);
       }
+      if (opts.chains === 'copies' && !overt[i]) {
+        const overtIndices = overt.flatMap((v, idx) => (v ? [idx] : []));
+        const myWords = leafWordsOf(inst).filter(Boolean);
+        const matchesOvert = myWords.length > 0 && overtIndices.some((j) => {
+          const otherText = own[j].text;
+          if (otherText === undefined) return true;
+          return plain(parseRich(otherText.split(/\s*\|\s*/)[0])).trim() === myWords.join(' ');
+        });
+        if (matchesOvert) {
+          const posOpt = L?.copyspell === 'hide' || L?.copyspell === 'show' ? L.copyspell : undefined;
+          const defOpt = s.src?.kind === 'node' && (s.src.opts?.copyspell === 'hide' || s.src.opts?.copyspell === 'show') ? s.src.opts.copyspell : undefined;
+          const setting = posOpt ?? defOpt;
+          const hideSpell = setting === 'hide' ? true : setting === 'show' ? false : opts.hideCopyPronunciation;
+          inst.hasCopyPronunciation = true;
+          inst.copyPronunciationHidden = hideSpell;
+          inst.copySpellOwn = posOpt;
+          if (hideSpell) hideLeaves(inst);
+        }
+      }
       inst.chainRef = { id: s.id!, occ: i + 1 };
       sl.parent.children[sl.index] = inst;
       chain.instances.push(inst);
@@ -551,11 +565,22 @@ function resolveChains(root: DNode, occFlags: Map<ANode, Map<DNode, OccInfo>>, o
 /** a head: only terminals below it and a non-phrasal label (V, v, T — not DP or T′) */
 const isHead = (n: DNode) => n.kind === 'phrase' && n.children.every((c) => c.kind === 'leaf') && analyseLabel(n.label).level === 0;
 
+function leafWordsOf(n: DNode, out: string[] = []): string[] {
+  if (n.kind === 'leaf') out.push(plain(n.label).trim());
+  else for (const c of n.children) leafWordsOf(c, out);
+  return out;
+}
+
+function hideLeaves(n: DNode) {
+  n.children = n.children.filter((c) => c.kind !== 'leaf');
+  for (const c of n.children) hideLeaves(c);
+}
+
 /**
  * An explicit arrow between two heads is head movement: the source is struck through and the
  * target is labelled with the complex head (V+v+T for successive steps).
  */
-function applyHeadMovement(arrows: DArrow[]): Set<DArrow> {
+function applyHeadMovement(arrows: DArrow[], opts: BuildOptions): Set<DArrow> {
   const head = (n: DNode) => (n.kind === 'leaf' ? n.parents[0] : n);
   const moves = arrows
     .filter((a) => !a.auto && !a.plain && !a.headMove)
@@ -566,9 +591,11 @@ function applyHeadMovement(arrows: DArrow[]): Set<DArrow> {
   const original = new Map<DNode, Runs>();
   for (const m of moves) for (const n of [m.from, m.to]) if (!original.has(n)) original.set(n, cloneRuns(n.label));
   const into = new Map<DNode, DNode[]>();
+  const outTo = new Map<DNode, DNode>();
   for (const m of moves) {
     if (!into.has(m.to)) into.set(m.to, []);
     into.get(m.to)!.push(m.from);
+    outTo.set(m.from, m.to);
   }
   const memo = new Map<DNode, Runs>();
   const complex = (n: DNode, seen = new Set<DNode>()): Runs => {
@@ -607,7 +634,39 @@ function applyHeadMovement(arrows: DArrow[]): Set<DArrow> {
     if (leaf) {
       leaf.label = parseRich(text);
       n.children = n.children.filter((c) => c.kind !== 'leaf' || c === leaf);
-    } else n.children = [{ key: `${n.key}~hm`, kind: 'leaf', label: parseRich(text), children: [], parents: [n], indices: [], synthetic: true }];
+    } else {
+      const synthLeaf: DNode = { key: `${n.key}~hm`, kind: 'leaf', label: parseRich(text), children: [], parents: [n], indices: [], synthetic: true };
+      if (n.branchColor) {
+        synthLeaf.branchColor = n.branchColor;
+        synthLeaf.color = n.branchColor;
+      }
+      applyWordOpts(n, synthLeaf);
+      n.children = [synthLeaf];
+    }
+  }
+  const landingOf = (n: DNode): DNode => {
+    const seen = new Set<DNode>();
+    let cur = n;
+    while (outTo.has(cur) && !seen.has(cur)) {
+      seen.add(cur);
+      cur = outTo.get(cur)!;
+    }
+    return cur;
+  };
+  for (const h of new Set(moves.map((m) => m.from))) {
+    const landing = landingOf(h);
+    const allLanding = words(landing).filter(Boolean);
+    const overtLanding = allLanding.filter((w) => !NULL.test(w));
+    const landingParts = new Set(overtLanding.length ? overtLanding : allLanding);
+    const myWords = h.children.filter((c) => c.kind === 'leaf').flatMap((c) => plain(c.label).trim().split('+').map((x) => x.trim())).filter(Boolean);
+    if (myWords.length > 0 && myWords.every((w) => landingParts.has(w))) {
+      const ownOpt = h.src?.kind === 'node' && (h.src.opts?.copyspell === 'hide' || h.src.opts?.copyspell === 'show') ? h.src.opts.copyspell : undefined;
+      const hideSpell = ownOpt === 'hide' ? true : ownOpt === 'show' ? false : opts.hideCopyPronunciation;
+      h.hasCopyPronunciation = true;
+      h.copyPronunciationHidden = hideSpell;
+      h.copySpellOwn = ownOpt;
+      if (hideSpell) h.children = h.children.filter((c) => c.kind !== 'leaf');
+    }
   }
   return moved;
 }
@@ -672,6 +731,18 @@ function computeSemantics(root: DNode, explicit: Map<DNode, Meaning>, o: Semanti
 }
 
 /* ------------------------------------------------------------ misc */
+
+function applyWordOpts(parent: DNode, child: DNode) {
+  if (parent.src?.kind !== 'node' || child.kind !== 'leaf') return;
+  const o = parent.src.opts ?? {};
+  if (o.wordsize && Number.isFinite(+o.wordsize) && +o.wordsize > 0) child.fontSize = +o.wordsize;
+  if (o.wordcolor) child.color = o.wordcolor;
+  if (o.wordedge) child.edgeColor = o.wordedge;
+  if (o.wordwidth !== undefined && Number.isFinite(+o.wordwidth)) child.edgeWidth = +o.wordwidth;
+  if (o.wordlen !== undefined && Number.isFinite(+o.wordlen)) child.edgeLen = +o.wordlen;
+  if (['solid', 'dashed', 'dotted'].includes(o.wordline)) child.edgeLine = o.wordline as DNode['edgeLine'];
+  child.outlines = parseOutlines(o.wordoutline);
+}
 
 /** Copy colours and copy-marking down to descendants. */
 function propagateStyles(root: DNode) {

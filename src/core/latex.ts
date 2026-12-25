@@ -1,6 +1,6 @@
 import { arrowEnd, layoutArrows } from './arrows';
 import type { ArrowGeom } from './arrows';
-import { noteSide, semDisplay, spelloutDomainNodes, spelloutRuns, spelloutSide } from './layout';
+import { edgeLenFor, noteSide, semDisplay, spelloutDomainNodes, spelloutRuns, spelloutSide } from './layout';
 import type { Layout } from './layout';
 import type { DArrow, DNode, DTree } from './model';
 import type { Run, Runs } from './richtext';
@@ -289,7 +289,8 @@ export function exportForest(tree: DTree, style: TreeStyle, layout: Layout | und
     if (tc) opts.push(`text=${tc}`);
     const edgeOpts = parent ? edgeOptions(n, parent, style, colors) : [];
     if (edgeOpts.length && parent) opts.push(`edge={${edgeOpts.join(', ')}}`);
-    if (n.edgeLen) opts.push(`l+=${px2pt(n.edgeLen)}pt`);
+    const len = edgeLenFor(n, tree.root, style);
+    if (len) opts.push(`l+=${px2pt(len)}pt`);
     if (n.spread) opts.push(`for children={s sep+=${px2pt(n.spread)}pt}`);
     for (const note of n.notes ?? []) {
       // same placement as on the canvas: auto = left of a first daughter, right otherwise; drag offset as a shift

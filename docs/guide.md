@@ -70,7 +70,7 @@ Ctrl/Cmd+C copies the selected branch, X cuts, V pastes as last daughter; Ctrl/C
 
 A **linked copy** uses `;link=group` on its root. Its internal edits synchronize with other branches with the same link on the canvas; its surroundings can change independently. Right-click a branch → Copy as a linked branch, then paste, or Alt-drag. The dashed frame marks linked branches. Edit → Unlink makes that branch independent. A linked branch cannot contain itself.
 
-C and D have no tool shortcuts; Ctrl/Cmd+C and Ctrl/Cmd+D still copy/duplicate.
+**D** adds a daughter, **S** adds a sister and **M** adds a mother (legacy **A** and **P** aliases remain). When adding a sister to a phrasal constituent (or a daughter to a node whose sole daughter is phrasal), the new branch matches the existing branching direction: right-branching `[XP X [YP]]` gets the new node on the left, left-branching `[XP [YP] X]` on the right, and ambiguous phrases (two heads or two phrases) on the left. C has no tool shortcut; Ctrl/Cmd+C and Ctrl/Cmd+D still copy/duplicate.
 
 ## Expressions and spellout
 
@@ -104,8 +104,9 @@ Give a constituent an ID and use references at other positions:
 | `#wh/2: ^ @gray` | Position-specific triangle/colour, on a separate line after the tree. |
 | `#wh/2: open` | Open this position even if the shared constituent has a triangle. |
 | `#wh/2: @none` | Use default colour here despite the constituent's shared colour. |
+| `#wh/2: copyspell=hide` | Hide matching pronunciation on this unpronounced copy (`show` overrides a hidden tree/canvas default). |
 
-**Copies** shows the full constituent at each position; **Traces** shows t at silent positions; **Multidominance** draws one node with multiple mothers. The highest position is pronounced by default. The Movement controls in Customize set chain representation, silent-copy appearance, phrasal/head arrows and indices. Movement indices are independent of typed binding indices such as `DP_i`.
+**Copies** shows the full constituent at each position; **Traces** shows t at silent positions; **Multidominance** draws one node with multiple mothers. The highest position is pronounced by default. The Movement controls in Customize set chain representation, silent-copy appearance, **Hide pronunciation on unpronounced copies**, phrasal/head arrows and indices. Movement indices are independent of typed binding indices such as `DP_i`.
 
 For content shared by a chain versus content at one position, Edit offers This copy / All copies. A separate `#id/occ:` line overrides one numbered position; numbering follows positions from the top. It accepts pronunciation, `^`, `open`, `@colour`, edge and expression styles, features, notes, meaning and quoted replacement words. Customize offers This element / All copies for presentation.
 
@@ -225,7 +226,7 @@ Select an element and open **Customize**. Its scope row offers **This element**,
 
 Whole-tree blocks cover presets, labelling, Movement, Circle phrasal spellout domains immediately after Movement, Semantics, Typography, Layout, Lines to nodes, Lines to expressions and Arrows. Changed settings have individual reset buttons. Installed fonts can be selected by name; browser support varies. PNG/SVG/PDF embed available font data; Times New Roman export uses its metric-compatible free twin Tinos.
 
-**Lines to nodes** and **Lines to expressions** have independent colour, thickness, pattern and hand-drawn settings at tree and canvas scope. Changing one group does not alter the other or its private overrides. The same Ask / Replace / Keep policy applies within the chosen group. Older saved drawings retain their previous shared line appearance until you edit these settings separately.
+**Lines to nodes** and **Lines to expressions** have independent colour, thickness, length, pattern and hand-drawn settings at tree and canvas scope. Changing one group does not alter the other or its private overrides. The same Ask / Replace / Keep policy applies within the chosen group. Older saved drawings retain their previous shared line appearance until you edit these settings separately.
 
 Click a **tree line itself** to customize its colour, thickness, pattern and extra length. The element panel says **Line to node** or **Line to expression**; This element / All copies affects that selected kind only. Those controls remain separate from the node editor. Select a node for its label colour/font size, branch colour, daughter spacing and meaning colour. Select an arrow for its own colour, width, pattern and arrowheads.
 
@@ -239,6 +240,7 @@ Click a **tree line itself** to customize its colour, thickness, pattern and ext
 | `;wordedge=red;wordwidth=2;wordline=dotted;wordlen=10` | Edge to the node's expression, independently of its own incoming edge. |
 | `;spread=30` | Extra spacing between daughters. |
 | `;sem=blue` | Node meaning colour. |
+| `;copyspell=hide` | Hide matching pronunciation on unpronounced copies of this chain or struck head (`show` overrides a hidden default). |
 
 ## Canvas, groups, persistence and export
 
@@ -277,11 +279,10 @@ Use `POST /v1/trees/analyze`, `POST /v1/trees/render`, or `POST /v1/nanosyntax/d
 | Key | Action |
 | --- | --- |
 | Ctrl/Cmd+Z; Ctrl/Cmd+Shift+Z or Ctrl+Y | Undo; redo. |
-| A; S; P | New daughter; new sister; mother. |
+| D; S; M | New daughter; new sister; mother (A and P also work). |
 | Enter/F2 | Focus selected node's label. |
 | T | Toggle triangle. |
-| M | Start an arrow at the selected node. |
-| V; W | Select tool; arrow tool. |
+| V; W | Select tool; arrow tool (or start an arrow from the selected node). |
 | Delete/Backspace | Delete selected node or arrow; typing fields retain text deletion. |
 | Arrow keys | Navigate sisters/mother/daughter. |
 | Ctrl/Cmd+C; X; V; Shift+V; D | Copy; cut; paste daughter/new tree; paste sister; duplicate. |

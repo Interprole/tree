@@ -124,3 +124,138 @@ test('selected panel text keeps native copy and cut even when a tree node is sel
   expect(canvasCopy.prevented).toBe(true);
   expect(canvasCopy.data).toContain('[DP');
 });
+
+test('m, s, and d shortcuts add mother, sister, and daughter with smart branching direction', async ({ page }) => {
+  await page.goto('./');
+  const paper = page.locator('.active-sheet .paper'), b = (await paper.boundingBox())!;
+  await paper.click({ position: { x: b.width / 2, y: b.height - 5 } });
+  const editor = page.locator('.cm-content');
+  const setCode = async (src: string) => {
+    await editor.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText(src);
+    await page.locator('.mode-switch button', { hasText: 'Manual' }).click();
+    await page.getByRole('button', { name: 'Fit to window', exact: true }).click();
+  };
+  const node = (label: string) => page.locator('.active-sheet [data-node]').filter({ has: page.locator('title', { hasText: new RegExp('^' + label + '$') }) }).first();
+
+  // Right-branching XP: sister of XP adds on the left
+  await setCode('[M [XP X [YP]]]');
+  await node('XP').click();
+  await page.keyboard.press('s');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await editor.innerText()).replace(/\s+/g, ' ').trim()).toBe('[M [X] [XP X [YP]]]');
+
+  // Left-branching XP: daughter of M adds on the right
+  await setCode('[M [XP [YP] X]]');
+  await node('M').click();
+  await page.keyboard.press('d');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await editor.innerText()).replace(/\s+/g, ' ').trim()).toBe('[M [XP [YP] X] [X]]');
+
+  // Ambiguous two heads: sister of XP adds on the left
+  await setCode('[M [XP [X] [Y]]]');
+  await node('XP').click();
+  await page.keyboard.press('s');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await editor.innerText()).replace(/\s+/g, ' ').trim()).toBe('[M [X] [XP [X] [Y]]]');
+
+  // Mother on m
+  await setCode('[XP [X a]]');
+  await node('XP').click();
+  await page.keyboard.press('m');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await editor.innerText()).replace(/\s+/g, ' ').trim()).toBe('[X [XP [X a]]]');
+});
+
+test('reversing a movement arrow flips which copy is unpronounced', async ({ page }) => {
+  await page.goto('./');
+  const paper = page.locator('.active-sheet .paper'), b = (await paper.boundingBox())!;
+  await paper.click({ position: { x: b.width / 2, y: b.height - 5 } });
+  const editor = page.locator('.cm-content');
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText('[CP [DP#wh what] [VP [V see] #wh]]');
+  await page.getByRole('button', { name: 'Fit to window', exact: true }).click();
+  const pt = await page.locator('.active-sheet [data-arrow="0"]').evaluate((el) => {
+    const p = el as SVGPathElement, m = p.getScreenCTM()!;
+    for (const f of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+      const q = p.getPointAtLength(p.getTotalLength() * f);
+      const x = m.a * q.x + m.c * q.y + m.e, y = m.b * q.x + m.d * q.y + m.f;
+      if (document.elementFromPoint(x, y) === el) return { x, y };
+    }
+    throw new Error('Arrow path not clickable');
+  });
+  await page.mouse.click(pt.x, pt.y);
+  await page.getByTestId('side-edit').click();
+  await page.locator('.inspector').getByRole('button', { name: /Reverse/ }).click();
+  await expect.poll(async () => editor.innerText()).toContain('[DP#wh? what]');
+  await expect.poll(async () => editor.innerText()).toContain('#wh!');
+  await expect.poll(async () => editor.innerText()).toContain('#wh/1 -> #wh/2');
+});
+
+test('head movement when only one head has a spellout does not crash and writes spell=\\empty on target', async ({ page }) => {
+  await page.goto('./');
+  const paper = page.locator('.active-sheet .paper'), b = (await paper.boundingBox())!;
+  await paper.click({ position: { x: b.width / 2, y: b.height - 5 } });
+  const editor = page.locator('.cm-content');
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText('[TP [T#t] [VP [V#v sing]]]\n#v -> #t plain');
+  await page.getByRole('button', { name: 'Fit to window', exact: true }).click();
+  const pt = await page.locator('.active-sheet [data-arrow="0"]').evaluate((el) => {
+    const p = el as SVGPathElement, m = p.getScreenCTM()!;
+    for (const f of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+      const q = p.getPointAtLength(p.getTotalLength() * f);
+      const x = m.a * q.x + m.c * q.y + m.e, y = m.b * q.x + m.d * q.y + m.f;
+      if (document.elementFromPoint(x, y) === el) return { x, y };
+    }
+    throw new Error('Arrow path not clickable');
+  });
+  await page.mouse.click(pt.x, pt.y);
+  await page.getByTestId('side-edit').click();
+  await page.locator('.inspector').getByRole('button', { name: 'Movement', exact: true }).click();
+  await expect.poll(async () => editor.innerText()).toContain(';spell="\\\\empty"');
+  await expect.poll(async () => editor.innerText()).toContain(';to=t');
+  await expect(page.locator('.active-sheet [data-node] title', { hasText: /^V\+T$/ })).toHaveCount(1);
+  await expect(page.locator('.active-sheet [data-node]')).toHaveCount(8);
+});
+
+test('copying a tree sheet via Ctrl+C or context menu never pastes previously copied text', async ({ page }) => {
+  await page.goto('./');
+  const paper = page.locator('.active-sheet .paper'), b = (await paper.boundingBox())!;
+  await paper.click({ position: { x: b.width / 2, y: b.height - 5 } });
+  const editor = page.locator('.cm-content');
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText('[TP [DP Alice] [VP sleeps]]');
+  await page.getByRole('button', { name: 'Fit to window', exact: true }).click();
+
+  // Sheet selected (no node selected): Ctrl+C copies the whole tree
+  await paper.click({ position: { x: 10, y: 10 } });
+  const sheetCopy = await page.evaluate(() => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'OLD UNRELATED TEXT');
+    const event = new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData });
+    document.querySelector('.canvas')!.dispatchEvent(event);
+    return { prevented: event.defaultPrevented, data: clipboardData.getData('text/plain') };
+  });
+  expect(sheetCopy.prevented).toBe(true);
+  expect(sheetCopy.data).toBe('[TP [DP Alice] [VP sleeps]]');
+  expect(sheetCopy.data).not.toContain('OLD UNRELATED TEXT');
+
+  // Context menu Copy tree ignores stale OS clipboard text on paste
+  await page.locator('.active-sheet .paper').click({ button: 'right', position: { x: 12, y: 12 } });
+  await page.getByRole('menuitem', { name: 'Copy tree' }).click();
+  const pastedTrees = await page.evaluate(() => {
+    const before = document.querySelectorAll('.tree-tab').length;
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'STALE OS TEXT');
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData });
+    document.querySelector('.canvas')!.dispatchEvent(event);
+    return before;
+  });
+  await expect(page.locator('.tree-tab')).toHaveCount(pastedTrees + 1);
+  await expect(editor).not.toContainText('STALE OS TEXT');
+  await expect(editor).toContainText('[TP [DP Alice] [VP sleeps]]');
+});

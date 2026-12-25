@@ -311,3 +311,84 @@ describe('movement written in the tree', () => {
     expect(top.color).toBe('red');
   });
 });
+
+describe('head movement spellout and movement arrow reverse', () => {
+  test('head movement with spellout on only one head builds and lays out without crashing', async () => {
+    const { buildScene } = await import('../src/core/scene');
+    const { defaultStyle } = await import('../src/core/style');
+    const { approxMeasure } = await import('../src/core/measure');
+    for (const src of [
+      '[TP [T#t] [VP [V#v;to=t;spell="sing"]]]',
+      '[TP [T#t;spell="-s"] [VP [V#v;to=t]]]',
+    ]) {
+      const t = mkTree2(src);
+      const nodeSet = new Set(t.nodes);
+      for (const n of t.nodes) for (const c of n.children) expect(nodeSet.has(c)).toBe(true);
+      const sc = buildScene(t, defaultStyle, approxMeasure);
+      expect(sc.prims.length).toBeGreaterThan(0);
+    }
+  });
+
+  test('making head movement writes ;spell="\\empty" onto a target head without spellout', async () => {
+    const { restore, source, tree: active } = await import('../src/state');
+    const M = await import('../src/movement');
+    const { buildScene } = await import('../src/core/scene');
+    const { defaultStyle } = await import('../src/core/style');
+    const { approxMeasure } = await import('../src/core/measure');
+    restore({ s: '[TP [T#t] [VP [V#v sing]]]\n#v -> #t plain' });
+    const a = active.value!.arrows[0];
+    M.makeMovement(a);
+    expect(source.value).toContain(';spell="\\\\empty"');
+    expect(source.value).toContain(';to=t');
+    const sc = buildScene(active.value!, defaultStyle, approxMeasure);
+    expect(sc.prims.length).toBeGreaterThan(0);
+  });
+
+  test('reversing a phrasal movement arrow swaps overt and unpronounced copies', async () => {
+    const { restore, source, tree: active } = await import('../src/state');
+    const M = await import('../src/movement');
+    restore({ s: '[CP [DP#wh what] [VP [V see] #wh]]' });
+    const initial = active.value!.arrows[0];
+    expect(initial.chain).toEqual({ id: 'wh', from: 2, to: 1 });
+    M.reverseArrow(initial);
+    expect(source.value).toContain('[DP#wh? what]');
+    expect(source.value).toContain('#wh!');
+    expect(source.value).toContain('#wh/1 -> #wh/2');
+    const afterFirst = active.value!.arrows[0];
+    expect(afterFirst.chain).toEqual({ id: 'wh', from: 1, to: 2 });
+    const copies = active.value!.nodes.filter((n) => n.chainRef?.id === 'wh');
+    expect(copies[0].copy).toBe(true);
+    expect(copies[1].copy).toBeFalsy();
+
+    // Reversing again restores automatic upward direction and drops redundant arrow line
+    M.reverseArrow(afterFirst);
+    expect(source.value).toContain('[DP#wh what]');
+    expect(source.value).not.toContain('#wh/1 -> #wh/2');
+    expect(source.value).not.toContain('#wh/2 -> #wh/1');
+    const restored = active.value!.nodes.filter((n) => n.chainRef?.id === 'wh');
+    expect(restored[0].copy).toBeFalsy();
+    expect(restored[1].copy).toBe(true);
+  });
+
+  test('reversing a ;to= head movement arrow swaps moved head and target and defaults empty target spellout', async () => {
+    const { restore, source, tree: active } = await import('../src/state');
+    const M = await import('../src/movement');
+    restore({ s: '[TP [T#t -s] [VP [V#v;to=t sing]]]' });
+    const initial = active.value!.arrows[0];
+    expect(initial.headMove).toEqual({ from: 'v', to: 't' });
+    M.reverseArrow(initial);
+    expect(source.value).toContain('[T#t;to=v -s]');
+    expect(source.value).not.toContain('[V#v;to=t');
+    const after = active.value!.arrows[0];
+    expect(after.headMove).toEqual({ from: 't', to: 'v' });
+    expect(active.value!.nodes.find((n) => n.id === 't')!.struck).toBe(true);
+    expect(plainText(active.value!.nodes.find((n) => n.id === 'v')!.label)).toBe('T+V');
+
+    // Also test when the new target (old source) lacks spellout
+    restore({ s: '[TP [T#t;to=v] [VP [V#v sing]]]' });
+    M.reverseArrow(active.value!.arrows[0]);
+    expect(source.value).toContain(';spell="\\\\empty"');
+    expect(source.value).toContain('[T#t;spell="\\\\empty"]');
+    expect(source.value).toContain('[V#v;to=t sing]');
+  });
+});

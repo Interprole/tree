@@ -26,9 +26,11 @@ export interface TreeStyle {
   /** padding around the picture */
   padding: number;
   lineWidth: number;
+  lineLength: number;
   linePattern: 'solid' | 'dashed' | 'dotted';
   /** Lines from nodes to their word/morpheme expressions. */
   wordLineWidth: number;
+  wordLineLength: number;
   wordLinePattern: 'solid' | 'dashed' | 'dotted';
   wordLineColor: string;
   wordHandDrawn: boolean;
@@ -72,8 +74,10 @@ export const defaultStyle: TreeStyle = {
   siblingGap: 18,
   padding: 20,
   lineWidth: 1,
+  lineLength: 0,
   linePattern: 'solid',
   wordLineWidth: 1,
+  wordLineLength: 0,
   wordLinePattern: 'solid',
   wordLineColor: '#1a1a1a',
   wordHandDrawn: false,

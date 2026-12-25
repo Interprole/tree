@@ -132,3 +132,60 @@ describe('canvas edits keep the text valid', () => {
     expect(r.id).toBe('np2');
   });
 });
+
+describe('smart branching side for sister/daughter insertion', () => {
+  test('smartInsertSide matches branching direction of phrasal constituent', () => {
+    const cases: [string, string, 'before' | 'after'][] = [
+      ['[M [XP X [YP]]]', 'XP', 'before'],
+      ['[M [XP [X] [YP [Y]]]]', 'XP', 'before'],
+      ['[M [XP [YP] X]]', 'XP', 'after'],
+      ['[M [XP [YP [Y]] [X]]]', 'XP', 'after'],
+      ['[M [XP [X] [Y]]]', 'XP', 'before'],
+      ['[M [XP [AP [A]] [BP [B]]]]', 'XP', 'before'],
+      ['[M [XP [X]]]', 'XP', 'before'],
+      ['[S [NP John] [VP runs]]', 'NP', 'after'],
+    ];
+    for (const [src, label, expected] of cases) {
+      const d = doc(src);
+      expect(E.smartInsertSide(find(d, label), d), src).toBe(expected);
+    }
+  });
+
+  test('addChild and addSister place the new node on the expected side via actions', async () => {
+    const { addChild, addSister } = await import('../src/actions');
+    const { restore, tree: active } = await import('../src/state');
+    const { plain } = await import('../src/core/richtext');
+
+    // Right-branching XP: sister of XP and daughter of M go to the left
+    restore({ s: '[M [XP X [YP]]]' });
+    addSister(active.value!.root.children[0]);
+    expect(active.value!.root.children.map((c) => plain(c.label))).toEqual(['X', 'XP']);
+
+    restore({ s: '[M [XP X [YP]]]' });
+    addChild(active.value!.root);
+    expect(active.value!.root.children.map((c) => plain(c.label))).toEqual(['X', 'XP']);
+
+    // Left-branching XP: sister of XP and daughter of M go to the right
+    restore({ s: '[M [XP [YP] X]]' });
+    addSister(active.value!.root.children[0]);
+    expect(active.value!.root.children.map((c) => plain(c.label))).toEqual(['XP', 'X']);
+
+    restore({ s: '[M [XP [YP] X]]' });
+    addChild(active.value!.root);
+    expect(active.value!.root.children.map((c) => plain(c.label))).toEqual(['XP', 'X']);
+
+    // Ambiguous (two heads or two phrases): defaults to left
+    restore({ s: '[M [XP [X] [Y]]]' });
+    addSister(active.value!.root.children[0]);
+    expect(active.value!.root.children.map((c) => plain(c.label))).toEqual(['X', 'XP']);
+
+    restore({ s: '[M [XP [AP [A]] [BP [B]]]]' });
+    addChild(active.value!.root);
+    expect(active.value!.root.children.map((c) => plain(c.label))).toEqual(['X', 'XP']);
+
+    // Non-phrasal [NP John]: adds on the right
+    restore({ s: '[S [NP John] [VP runs]]' });
+    addSister(active.value!.root.children[0]);
+    expect(active.value!.root.children.map((c) => plain(c.label))).toEqual(['NP', 'X', 'VP']);
+  });
+});

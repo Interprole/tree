@@ -232,6 +232,8 @@ export function Canvas() {
 
   const onPointerDown = (e: PointerEvent) => {
     if ((e.target as Element).closest('.canvas-tools, .canvas-hint, .ctx-menu, .modal-backdrop')) return;
+    const domSel = window.getSelection();
+    if (domSel && !domSel.isCollapsed) domSel.removeAllRanges();
     ctx.value = null;
     if (e.button === 2) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -922,11 +924,11 @@ function ContextMenu({ at, close }: { at: CtxAt; close: () => void }) {
     <div ref={box} class="ctx-menu menu-pop" role="menu" style={{ left: `${pos.value.x}px`, top: `${pos.value.y}px` }} onContextMenu={(e) => e.preventDefault()}>
       {n && (
         <>
-          <button role="menuitem" onClick={run(() => A.copyNode(n))}>
+          <button role="menuitem" onClick={run(() => A.copyNode(n, false, false, true))}>
             <strong>Copy branch</strong>
             <small>Ctrl+C · a copy of its own</small>
           </button>
-          <button role="menuitem" onClick={run(() => A.copyNode(n, true))}>
+          <button role="menuitem" onClick={run(() => A.copyNode(n, true, false, true))}>
             <strong>Copy as a linked branch</strong>
             <small>Pasted, it stays linked: what changes inside one copy changes in all</small>
           </button>
@@ -1034,6 +1036,7 @@ function TreeItems({ id, run }: { id: string; run: (f: () => void) => () => void
       A.addRootNode(id);
     })}><strong>Add a node</strong></button>}
     {isEmptyTree(id) && A.clip.value && <button role="menuitem" onClick={run(() => A.pasteIntoTree(id))}><strong>Paste here</strong></button>}
+    {!isEmptyTree(id) && <button role="menuitem" onClick={run(() => A.copyTree(id))}><strong>Copy tree</strong></button>}
     <button role="menuitem" onClick={run(() => { const name = prompt('Name of the tree', entry.name); if (name) renameTree(id, name); })}><strong>Rename the tree…</strong></button>
     <button role="menuitem" onClick={run(() => { activateTree(id); modal.value = 'export'; })}><strong>Export…</strong></button>
     <button role="menuitem" onClick={run(() => groupAssignment.value = id)}><strong>Add to a group…</strong></button>

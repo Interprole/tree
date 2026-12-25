@@ -24,7 +24,7 @@ export function clearElementOverrides(text:string,keys:string[]):string {
     const d=result.doc, changes:E.TextChange[]=[];
     const inherited=new Map<ANode,string|undefined>();
     const visit=(n:ANode,color?:string)=>{inherited.set(n,color);for(const c of n.children)if(c.kind==='node')visit(c,n.branchColor??color);};visit(d.root!);
-    const opts:Record<string,string[]>={lineColor:['edge'],lineWidth:['width'],linePattern:['edgeline'],wordLineColor:['wordedge'],wordLineWidth:['wordwidth'],wordLinePattern:['wordline'],levelGap:['len','wordlen'],siblingGap:['spread'],fontSize:['size','wordsize'],leafColor:['wordcolor'],semColor:['sem'],semComputedColor:['sem']};
+    const opts:Record<string,string[]>={lineColor:['edge'],lineWidth:['width'],lineLength:['len'],linePattern:['edgeline'],wordLineColor:['wordedge'],wordLineWidth:['wordwidth'],wordLineLength:['wordlen'],wordLinePattern:['wordline'],levelGap:['len','wordlen'],siblingGap:['spread'],fontSize:['size','wordsize'],leafColor:['wordcolor'],semColor:['sem'],semComputedColor:['sem'],hideCopyPronunciation:['copyspell']};
     const remove=opts[key]??[];
     const shapeKey=({shapeColor:'color',shapeWidth:'width',shapePattern:'line',shapePadding:'padding'} as const)[key as 'shapeColor'];
     const patchMods=(mods:Record<string,unknown>)=>{

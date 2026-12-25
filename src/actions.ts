@@ -10,7 +10,8 @@ import { askOverride } from './ask';
 import type { ArrowGeom } from './core/arrows';
 import type { DArrow, DNode } from './core/model';
 import { t } from './i18n';
-import { activateTree, activeTree, addTree, arrowSource, otherScenes, build, doc, duplicateTree, editable, pick, requestLabelFocus, scene, selection, showToast, source, sources, tool, tree, trees } from './state';
+import { activateTree, activeId, activeTree, addTree, arrowSource, otherScenes, build, doc, duplicateTree, editable, pick, requestLabelFocus, scene, selection, showToast, source, sources, tool, tree, trees } from './state';
+import { copyText } from './export';
 import { stripLinks } from './core/links';
 export interface Insertion { index:number }
 function insertionAt(s:ANode|ALeaf,mode:'daughter'|'sister',slot?:Insertion) {
@@ -145,7 +146,9 @@ function applyTidyIfValid(edit: Edit, anchor: number, up: number): Edit | null {
 
 export function addChild(n: DNode | null = selectedNode()) {
   if (!guard(n)) return;
-  const e = E.addChild(n.src!);
+  const s = n.src!;
+  const side = s.kind === 'node' && s.children.length === 1 ? E.smartInsertSide(s.children[0], doc.value ?? undefined) : 'after';
+  const e = E.addChild(s, 'X', side);
   selectNewNode(applyTidy(e, e.select!.from, 1).select?.from);
 }
 
@@ -162,7 +165,8 @@ export function addSister(n: DNode | null = selectedNode()) {
     showToast('The root cannot have sisters — add a daughter or a mother instead.');
     return;
   }
-  const e = E.addSister(s);
+  const side = E.smartInsertSide(s, doc.value ?? undefined);
+  const e = E.addSister(s, 'X', side);
   selectNewNode(applyTidy(e, e.select!.from, 1).select?.from);
 }
 
@@ -203,6 +207,22 @@ export interface TreeClip {
 }
 
 export const clip = signal<TreeClip | null>(null);
+let clipUnsynced = false;
+
+export function markClipSynced() {
+  clipUnsynced = false;
+}
+
+export function syncClipToSystem(c: TreeClip) {
+  clipUnsynced = true;
+  void copyText(clipText(c)).then((ok) => {
+    if (ok && clip.value === c) clipUnsynced = false;
+  });
+}
+
+export function unsyncedClip(): TreeClip | null {
+  return clipUnsynced ? clip.value : null;
+}
 
 /** The text that goes to the system clipboard. */
 export const clipText = (c: TreeClip) => [c.text, ...c.arrows].join('\n');
@@ -221,9 +241,13 @@ function freshLink(): string {
  * Copy a node with everything below it (the root: the whole tree with its arrows). linked: the
  * copy will be a linked branch (the original becomes one too); otherwise a branch of its own.
  */
-export function copyNode(n: DNode | null = selectedNode(), linked = false, keepLinks = false): TreeClip | null {
+export function copyNode(n: DNode | null = selectedNode(), linked = false, keepLinks = false, toClipboard = false): TreeClip | null {
   if (!n?.src) {
     if (n) showToast(t('syntheticNode'));
+    return null;
+  }
+  if (!editable.value) {
+    showToast(t('editDisabled'));
     return null;
   }
   const s = n.src;
@@ -236,7 +260,7 @@ export function copyNode(n: DNode | null = selectedNode(), linked = false, keepL
     if (!guard(n)) return null;
     applyEdit(E.setOption(s, 'link', freshLink()));
     const again = tree.value?.nodes.find((x) => x.key === n.key) ?? null;
-    return copyNode(again, true);
+    return copyNode(again, true, keepLinks, toClipboard);
   }
   const span = s.kind === 'leaf' ? s.fullSpan : s.span;
   const ids: string[] = [];
@@ -256,7 +280,39 @@ export function copyNode(n: DNode | null = selectedNode(), linked = false, keepL
     arrows,
     standalone: alone ? { text: keep ? alone.text : stripLinks(alone.text), ids: alone.ids, arrows: alone.lines } : undefined,
   };
+  if (toClipboard) syncClipToSystem(clip.value);
   return clip.value;
+}
+
+/** Copy a whole tree sheet (active or inactive) and sync it to the system clipboard. */
+export function copyTree(id: string): TreeClip | null {
+  const entry = trees.value.find((e) => e.id === id);
+  if (!entry) return null;
+  const src = id === activeId.value ? source.value : sources.value[entry.srcId] ?? '';
+  const r = parse(src);
+  if (!r.ok || !r.doc.root) {
+    showToast(t('editDisabled'));
+    return null;
+  }
+  const root = r.doc.root;
+  const ids: string[] = [];
+  walkAst(root, (x) => void (x.id && ids.push(x.id)));
+  const arrows = [
+    ...r.doc.arrows.filter((a) => ids.includes(a.from) && ids.includes(a.to)).map((a) => src.slice(a.span.from, a.span.to)),
+    ...r.doc.posStyles.filter((p) => ids.includes(p.id)).map((p) => src.slice(p.span.from, p.span.to)),
+  ];
+  const text = src.slice(root.span.from, root.span.to);
+  const alone = standalonePiece(src, r.doc, root.span);
+  const c: TreeClip = {
+    text: stripLinks(text),
+    ids,
+    arrows,
+    standalone: { text: stripLinks(alone.text), ids: alone.ids, arrows: alone.lines },
+  };
+  clip.value = c;
+  syncClipToSystem(c);
+  showToast('Copied tree.');
+  return c;
 }
 
 /** The branch is of its own again (its other copies stay linked among themselves). */
@@ -303,14 +359,14 @@ export function clipFromText(text: string): TreeClip | null {
   const t = text.trim();
   if (clip.value && clipText(clip.value).trim() === t) return clip.value;
   if (!t) return null;
-  if (t.startsWith('[')) {
-    // a whole tree with its arrows, or a piece
+  if (t.startsWith('[') || t.startsWith('%')) {
+    // a whole tree with its arrows, or a piece (optionally preceded by % comments)
     const r = parse(t);
     if (r.ok && r.doc.root) {
-      const end = r.doc.root.span.to;
-      return { text: t.slice(0, end), ids: [...r.doc.ids.keys()], arrows: [...r.doc.arrows, ...r.doc.posStyles].map((a) => t.slice(a.span.from, a.span.to)) };
+      const { from, to } = r.doc.root.span;
+      return { text: t.slice(from, to), ids: [...r.doc.ids.keys()], arrows: [...r.doc.arrows, ...r.doc.posStyles].map((a) => t.slice(a.span.from, a.span.to)) };
     }
-    return { text: t, ids: [], arrows: [] };
+    if (t.startsWith('[')) return { text: t, ids: [], arrows: [] };
   }
   // plain words (one line): a terminal
   return /\n/.test(t) || t.length > 200 ? null : { text: E.escapeText(t), ids: [], arrows: [] };
@@ -327,6 +383,8 @@ export function paste(c: TreeClip | null = clip.value, target: DNode | null = se
     return false;
   }
   const d = doc.value;
+  const s = target?.src;
+  const asNewTree = !d?.root || !target || (mode === 'sister' && s?.kind === 'node' && s === d.root);
   const groups = [...c.text.matchAll(/;link=([^;\s[\]@#]+)/g)].map((m) => m[1]);
   if (groups.length) {
     // a linked branch cannot contain a copy of itself
@@ -344,13 +402,15 @@ export function paste(c: TreeClip | null = clip.value, target: DNode | null = se
       if (now) c = { ...c, text: now };
     }
   }
-  // copies of constituents this tree does not have: the branch as it stands on its own
-  if (c.standalone) {
+  // copies of constituents this tree does not have (or a new tree): the branch as it stands on its own
+  if (asNewTree) {
+    if (c.standalone) c = { ...c, text: c.standalone.text, ids: c.standalone.ids, arrows: c.standalone.arrows };
+  } else if (c.standalone) {
     const known = new Set([...c.ids, ...(d ? [...d.ids.keys()] : [])]);
     const pointed = [...c.text.matchAll(/(?<!\\)#([\p{L}\p{N}_\-.:]+)/gu)].map((m) => m[1]).filter((id) => !/^[0-9a-f]{3,6}$/i.test(id) || known.has(id));
     if (pointed.some((id) => !known.has(id))) c = { ...c, text: c.standalone.text, ids: c.standalone.ids, arrows: c.standalone.arrows };
   }
-  const used = new Set<string>(d ? [...d.ids.keys()] : []);
+  const used = new Set<string>(!asNewTree && d ? [...d.ids.keys()] : []);
   const ren = new Map<string, string>();
   for (const id of c.ids) {
     if (!used.has(id)) continue;
@@ -362,8 +422,7 @@ export function paste(c: TreeClip | null = clip.value, target: DNode | null = se
   const rename = (x: string) => E.renameIds(x, ren);
   const text = rename(c.text);
   const arrows = c.arrows.map(rename);
-  const s = target?.src;
-  if (!d?.root || !target || (mode === 'sister' && s?.kind === 'node' && s === d.root)) {
+  if (asNewTree) {
     // a new tree on the canvas
     if (!text.startsWith('[')) {
       showToast('Select a node to paste words into it.');
@@ -372,7 +431,7 @@ export function paste(c: TreeClip | null = clip.value, target: DNode | null = se
     // the tree being edited has no nodes: the branch becomes this tree
     if (!d?.root && !at && editable.value) {
       const src = source.value;
-      const next = [text, ...arrows, src.trim()].filter(Boolean).join('\n');
+      const next = [src.trim(), text, ...arrows].filter(Boolean).join('\n');
       const err = validateSource(next);
       if (err) {
         showToast(err);
@@ -438,7 +497,9 @@ export function moveNode(n: DNode, target: DNode, mode: 'daughter' | 'sister', c
   }
   if (copy) {
     const hadLink = n.src?.kind === 'node' && !!n.src.opts?.link;
+    const prevClip = clip.value;
     const c = copyNode(n,copy==='linked');
+    clip.value = prevClip;
     if (c) {
       const ok = paste(c, nodeByKey(target.key)??target, mode, undefined,slot);
       if (!ok && copy === 'linked' && !hadLink) undo();
@@ -597,13 +658,15 @@ export function addRootNode(treeId: string) {
 
 /** Copy and delete. */
 export function cutNode(n: DNode | null = selectedNode()) {
-  if (!copyNode(n)) return;
+  if (!copyNode(n, false, false, true)) return;
   deleteNode(n);
 }
 
 /** A copy right after the node. */
 export function duplicateNode(n: DNode | null = selectedNode()) {
+  const prevClip = clip.value;
   const c = copyNode(n);
+  clip.value = prevClip;
   // the root: a copy of the whole tree next to it on the canvas
   if (c) paste(c, n?.parents.length ? n : null, 'sister');
 }
@@ -717,7 +780,7 @@ async function allCopies(n: DNode | null, key: keyof PosMods) {
   const inline = (key === 'triangle' || key === 'color') && d.root ? refsOf(id).filter((r) => r[key] !== undefined) : [];
   const count = own.length + inline.length;
   if (!count) return;
-  const what = { triangle: 'triangle', color: 'colour', features: 'features', sem: 'meaning', notes: 'notes', edge: 'edge colour', width: 'edge width', len: 'edge length' }[key as string] ?? String(key);
+  const what = { triangle: 'triangle', color: 'colour', features: 'features', sem: 'meaning', notes: 'notes', edge: 'edge colour', width: 'edge width', len: 'edge length', copyspell: 'unpronounced copy pronunciation' }[key as string] ?? String(key);
   const yes = await askOverride(`copies:${id}:${key}`, `${count} cop${count === 1 ? 'y' : 'ies'} of #${id} ha${count === 1 ? 's' : 've'} ${count === 1 ? 'its' : 'their'} own ${what}. Replace with the setting for all copies?`);
   if (!yes) return;
   const d2 = doc.value!;
@@ -854,9 +917,9 @@ export function restructure(n: DNode | null, shape: 'right' | 'left') {
 }
 
 /** Edge colour / width / length, spread of daughters, meaning colour of a node. */
-export function setOption(n: DNode | null, key: 'edge' | 'width' | 'edgeline' | 'size' | 'wordsize' | 'wordcolor' | 'outline' | 'wordoutline' | 'wordedge' | 'wordwidth' | 'wordlen' | 'wordline' | 'len' | 'spread' | 'sem' | 'spell' | 'spellside' | 'spellfail', value: string | null) {
+export function setOption(n: DNode | null, key: 'edge' | 'width' | 'edgeline' | 'size' | 'wordsize' | 'wordcolor' | 'outline' | 'wordoutline' | 'wordedge' | 'wordwidth' | 'wordlen' | 'wordline' | 'len' | 'spread' | 'sem' | 'spell' | 'spellside' | 'spellfail' | 'copyspell', value: string | null) {
   if(n?.kind==='leaf') key=({edge:'wordedge',width:'wordwidth',len:'wordlen',edgeline:'wordline'} as const)[key as 'edge']??key;
-  const positionKey = ['wordedge','wordwidth','wordlen','wordline','edge', 'width', 'edgeline', 'size', 'wordsize', 'wordcolor', 'outline', 'wordoutline', 'len'].includes(key);
+  const positionKey = ['wordedge','wordwidth','wordlen','wordline','edge', 'width', 'edgeline', 'size', 'wordsize', 'wordcolor', 'outline', 'wordoutline', 'len', 'copyspell'].includes(key);
   const wordPosition=n?.kind==='leaf'&&key.startsWith('word')&&n.parents[0]===instanceOf(n)?instanceOf(n):null;
   const inst = positionKey && (copyScope.value==='this'&&wordPosition?wordPosition:thisCopy(n, false));
   if (inst) return setPos(inst, { [key]: value ?? undefined });
@@ -864,6 +927,35 @@ export function setOption(n: DNode | null, key: 'edge' | 'width' | 'edgeline' | 
   if (!guard(n)) return;
   const s = nodeSrc(n);
   if (s) applyEdit(E.setOption(s, key, value));
+}
+
+/** Hide or show matching pronunciation on an unpronounced copy (or reset to inherited with null). */
+export function setCopyPronunciation(n: DNode | null, hide: boolean | null) {
+  if (!n || !editable.value || !doc.value) return;
+  const inst = instanceOf(n);
+  if (inst) {
+    const def = doc.value.ids.get(inst.chainRef!.id);
+    if (copyScope.value === 'this') {
+      const inherited = def?.opts?.copyspell === 'hide' ? true : def?.opts?.copyspell === 'show' ? false : build.value.hideCopyPronunciation;
+      const next = hide === null || hide === inherited ? undefined : hide ? 'hide' : 'show';
+      setPos(inst, { copyspell: next });
+      if (hide === true && n.kind === 'leaf') selection.value = { kind: 'node', key: inst.key };
+      return;
+    }
+    const inherited = build.value.hideCopyPronunciation;
+    const next = hide === null || hide === inherited ? null : hide ? 'hide' : 'show';
+    if (def) applyEdit(E.setOption(def, 'copyspell', next));
+    void allCopies(inst, 'copyspell');
+    if (hide === true && n.kind === 'leaf') selection.value = { kind: 'node', key: inst.key };
+    return;
+  }
+  const head = n.kind === 'leaf' ? n.parents[0] : n;
+  if (head?.struck && head.src?.kind === 'node') {
+    const inherited = build.value.hideCopyPronunciation;
+    const next = hide === null || hide === inherited ? null : hide ? 'hide' : 'show';
+    applyEdit(E.setOption(head.src, 'copyspell', next));
+    if (hide === true && n.kind === 'leaf') selection.value = { kind: 'node', key: head.key };
+  }
 }
 
 export function setNotes(n: DNode | null, notes: E.LabelSpec[]) {

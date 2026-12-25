@@ -1,5 +1,5 @@
 import * as A from './actions';
-import type { AArrow, ANode } from './core/ast';
+import type { AArrow, ANode, ARef } from './core/ast';
 import { buildTree, defaultBuildOptions } from './core/build';
 import * as E from './core/edits';
 import { diffChange } from './core/format';
@@ -89,6 +89,8 @@ export function makeMovement(a: DArrow) {
   chainMovement(a, from, to);
 }
 
+const hasHeadSpellout = (n: ANode) => n.opts?.spell !== undefined || n.children.some((c) => c.kind === 'leaf');
+
 function headMovement(a: DArrow, from: ANode, to: ANode) {
   const d = doc.value!;
   const src = source.value;
@@ -97,7 +99,13 @@ function headMovement(a: DArrow, from: ANode, to: ANode) {
   const changes: E.TextChange[] = [];
   const reserved = new Set<string>();
   const tid = E.ensureId(d, to, reserved);
-  if (tid.change) changes.push(tid.change);
+  if (!hasHeadSpellout(to)) {
+    changes.push({
+      from: to.labelSpan.to,
+      to: to.headerSpan.to,
+      insert: E.modifiers({ id: tid.id, color: to.color, branchColor: to.branchColor, pronounce: to.pronounce, opts: { ...(to.opts ?? {}), spell: '\\empty' } }) + (to.headerSpan.from === to.headerSpan.to ? ' ' : ''),
+    });
+  } else if (tid.change) changes.push(tid.change);
   const fid = from.id ?? E.ensureId(d, from, reserved).id;
   if (from.opts?.to === tid.id) {
     // the head movement is there already: one visible arrow
@@ -135,13 +143,19 @@ function chainMovement(a: DArrow, from: ANode, to: ANode) {
   }
   const changes: E.TextChange[] = [];
   const up = E.ensureId(d, upper);
-  if (up.change) changes.push(up.change);
   // the same words: a silent copy; other words: pronounced with them
   const content = (n: ANode) => stripLinks(src.slice(n.headerSpan.to, n.span.to - 1)).replace(/\s+/g, ' ').trim();
   const same = upper.label === lower.label && content(upper) === content(lower);
+  if (same && !upperIsTo) {
+    changes.push({
+      from: upper.labelSpan.to,
+      to: upper.headerSpan.to,
+      insert: E.modifiers({ id: up.id, color: upper.color, branchColor: upper.branchColor, pronounce: false, opts: upper.opts }) + (upper.headerSpan.from === upper.headerSpan.to ? ' ' : ''),
+    });
+  } else if (up.change) changes.push(up.change);
   const words: string[] = [];
   walkAst(lower, (n) => n.children.forEach((c) => c.kind === 'leaf' && words.push(c.text)));
-  const ref = same ? `#${up.id}` : words.length ? `#${up.id}"${words.join(' ').replace(/"/g, "''")}"` : `#${up.id}!`;
+  const ref = same ? (upperIsTo ? `#${up.id}` : `#${up.id}!`) : words.length ? `#${up.id}"${words.join(' ').replace(/"/g, "''")}"` : `#${up.id}!`;
   changes.push({ from: lower.span.from, to: lower.span.to, insert: ref });
   const refAt = lower.span.from;
   // the arrow line goes, for now: written again below with the positions of the chain
@@ -249,6 +263,19 @@ export function unmove(a: DArrow, keepArrow: boolean) {
     text = text.replace(/^\[([^\s[\]]*)/, (_, h: string) => `[${h.replace(/^([^#;@]*)/, `$1#${copyId}`)}`);
   }
   changes.push({ from: ref.span.from, to: ref.span.to, insert: text });
+  if (def.pronounce === false && d.root) {
+    let remainingRefs = 0;
+    walkAst(d.root, (x) => {
+      for (const c of x.children) if (c.kind === 'ref' && c.id === a.chain!.id && c !== ref) remainingRefs++;
+    });
+    if (!remainingRefs) {
+      changes.push({
+        from: def.labelSpan.to,
+        to: def.headerSpan.to,
+        insert: E.modifiers({ id: def.id, color: def.color, branchColor: def.branchColor, pronounce: undefined, opts: def.opts }),
+      });
+    }
+  }
   for (const p of d.posStyles) if (p.id === a.chain.id && p.occ === Math.max(a.chain.from, a.chain.to)) changes.push(lineChange(src, { ...(p as unknown as AArrow), span: p.span }, null));
   let next = E.applyChanges(src, changes);
   if (keepArrow) {
@@ -257,6 +284,107 @@ export function unmove(a: DArrow, keepArrow: boolean) {
     next = next.replace(/\s*$/, '') + '\n' + line + '\n';
   }
   commit(next, keepArrow ? undefined : null);
+}
+
+function inlineChainPos(n: DNode, id: string): { node: ANode } | { ref: ARef } | null {
+  let p: DNode | undefined = n.parents[0];
+  while (p && !(p.src?.kind === 'node' && !p.synthetic)) p = p.parents[0];
+  const mother = p?.src as ANode | undefined;
+  if (!mother) return null;
+  for (const c of mother.children) {
+    if (c.kind === 'ref' && c.id === id) return { ref: c };
+    if (c.kind === 'node' && c.id === id) return { node: c };
+  }
+  return null;
+}
+
+/**
+ * Reverse an arrow. For movement arrows, also swap which copy is pronounced/silent (chains)
+ * or swap the moved head and target (head movement, defaulting empty target spellout to \empty).
+ */
+export function reverseArrow(a: DArrow) {
+  if (!editable.value || !doc.value) return;
+  if (!isMovement(a)) {
+    if (a.src) A.applyEdit(E.reverseArrow(a.src));
+    return;
+  }
+  const d = doc.value;
+  const src = source.value;
+  // 1. Phrasal movement chain arrow
+  if (a.chain && !a.plain) {
+    const id = a.chain.id;
+    const newFromOcc = a.chain.to;
+    const newToOcc = a.chain.from;
+    const fromOvert = !a.from.copy && !a.from.trace;
+    const toOvert = !a.to.copy && !a.to.trace;
+    const changes: E.TextChange[] = [];
+    if (fromOvert !== toOvert) {
+      const newFromPos = inlineChainPos(a.to, id);
+      const newToPos = inlineChainPos(a.from, id);
+      const newFromRef = newFromPos && 'ref' in newFromPos ? newFromPos.ref : null;
+      const newFromFlag = newFromOcc === 1 ? false : newFromRef?.text !== undefined ? false : undefined;
+      const newToFlag = newToOcc === 1 ? undefined : true;
+      if (newFromPos) changes.push(...E.setPronounce(newFromPos, newFromFlag).changes);
+      if (newToPos) changes.push(...E.setPronounce(newToPos, newToFlag).changes);
+    }
+    if (a.src) {
+      const nextArrow: AArrow = { ...a.src, from: a.src.to, to: a.src.from, fromOcc: a.src.toOcc, toOcc: a.src.fromOcc };
+      const redundant = unstyled(nextArrow) && !nextArrow.hidden && !nextArrow.visible && newFromOcc === newToOcc + 1 && build.value.chainArrows;
+      changes.push(lineChange(src, a.src, redundant ? null : E.arrowLine(nextArrow)));
+    }
+    let next = E.applyChanges(src, changes);
+    if (fromOvert !== toOvert) {
+      for (const occ of [newFromOcc, newToOcc]) {
+        const r = parse(next);
+        if (!r.ok) break;
+        const ps = r.doc.posStyles.find((p) => p.id === id && p.occ === occ);
+        if (!ps || ps.mods.pronounce === undefined) continue;
+        const keepFlag = occ === newFromOcc && ps.mods.text !== undefined ? false : undefined;
+        next = E.applyChanges(next, E.setPosStyle(next, r.doc, id, occ, { pronounce: keepFlag }).changes);
+      }
+    }
+    if (!a.src) {
+      const line = E.arrowLine({ from: id, to: id, fromOcc: newFromOcc, toOcc: newToOcc, head: a.head, line: a.line, route: a.route, labels: [] });
+      const end = next.replace(/\s+$/, '').length;
+      next = next.slice(0, end) + '\n' + line + '\n';
+    }
+    commit(next);
+    return;
+  }
+  // 2. Head movement written with ;to=
+  if (a.headMove && !a.plain) {
+    const oldFrom = d.ids.get(a.headMove.from);
+    const oldTo = d.ids.get(a.headMove.to);
+    if (!oldFrom || !oldTo) return;
+    const fromOpts = { ...(oldFrom.opts ?? {}) };
+    delete fromOpts.to;
+    if (!hasHeadSpellout(oldFrom)) fromOpts.spell = '\\empty';
+    const toOpts = { ...(oldTo.opts ?? {}), to: a.headMove.from };
+    const changes: E.TextChange[] = [
+      { from: oldFrom.labelSpan.to, to: oldFrom.headerSpan.to, insert: E.modifiers({ id: oldFrom.id, color: oldFrom.color, branchColor: oldFrom.branchColor, pronounce: oldFrom.pronounce, opts: fromOpts }) + (oldFrom.headerSpan.from === oldFrom.headerSpan.to ? ' ' : '') },
+      { from: oldTo.labelSpan.to, to: oldTo.headerSpan.to, insert: E.modifiers({ id: oldTo.id, color: oldTo.color, branchColor: oldTo.branchColor, pronounce: oldTo.pronounce, opts: toOpts }) + (oldTo.headerSpan.from === oldTo.headerSpan.to ? ' ' : '') },
+    ];
+    if (a.src) {
+      const nextArrow: AArrow = { ...a.src, from: a.src.to, to: a.src.from };
+      const redundant = unstyled(nextArrow) && !nextArrow.hidden && !nextArrow.visible && build.value.headArrows;
+      changes.push(lineChange(src, a.src, redundant ? null : E.arrowLine(nextArrow)));
+    }
+    commit(E.applyChanges(src, changes));
+    return;
+  }
+  // 3. Legacy head movement arrow
+  if (a.src) {
+    const changes: E.TextChange[] = [...E.reverseArrow(a.src).changes];
+    const newTo = d.ids.get(a.src.from);
+    if (newTo && isHead(newTo) && !hasHeadSpellout(newTo)) {
+      changes.push({
+        from: newTo.labelSpan.to,
+        to: newTo.headerSpan.to,
+        insert: E.modifiers({ id: newTo.id, color: newTo.color, branchColor: newTo.branchColor, pronounce: newTo.pronounce, opts: { ...(newTo.opts ?? {}), spell: '\\empty' } }) + (newTo.headerSpan.from === newTo.headerSpan.to ? ' ' : ''),
+      });
+    }
+    commit(E.applyChanges(src, changes));
+  }
 }
 
 /** Just an arrow again (plain), or movement. */

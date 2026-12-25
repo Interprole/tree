@@ -161,7 +161,9 @@ export function scaleStyle(style: TreeStyle, k: number): TreeStyle {
     siblingGap: style.siblingGap * k,
     padding: style.padding * k,
     lineWidth: style.lineWidth * k,
+    lineLength: style.lineLength * k,
     wordLineWidth: style.wordLineWidth * k,
+    wordLineLength: style.wordLineLength * k,
     arrowWidth: style.arrowWidth * k,
     edgeGap: style.edgeGap * k,
   };

@@ -173,7 +173,9 @@ export async function copyText(text: string): Promise<boolean> {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
+    if (typeof document === 'undefined') return false;
     const ta = document.createElement('textarea');
+    ta.dataset.internalCopy = '1';
     ta.value = text;
     ta.style.position = 'fixed';
     ta.style.opacity = '0';
