@@ -40,7 +40,7 @@ async function execute(operation: Operation, request: PreparedRequest): Promise<
       return { ok: true, kind: 'json', data: { ...result, source: derivationDisplaySource(result.source, 'done'), algorithm: input.algorithm, steps: result.steps.map(step => ({ ...step, source: derivationDisplaySource(step.source, step.action), ...(step.workspaces ? { workspaces: step.workspaces.map(source => derivationDisplaySource(source, step.action)) } : {}) })) } };
     }
     const input = request as TreeRequest;
-    for (const key of ['lineColor', 'wordLineColor', 'nodeColor', 'leafColor', 'arrowColor', 'semColor', 'semComputedColor', 'background'] as const) {
+    for (const key of ['lineColor', 'wordLineColor', 'nodeColor', 'leafColor', 'arrowColor', 'agreeArrowColor', 'agreeFailColor', 'semColor', 'semComputedColor', 'background'] as const) {
       const color = input.style[key];
       if (!(key === 'background' && color === 'transparent') && !colorHex(color)) throw new ApiError(400, 'INVALID_REQUEST', `style.${key}: use a supported named colour or #RGB/#RRGGBB.`);
     }
@@ -54,7 +54,7 @@ async function execute(operation: Operation, request: PreparedRequest): Promise<
         features: n.features?.map(plain), gloss: n.gloss?.map(plain), spellout: n.spellout ? { ...n.spellout, expression: plain(n.spellout.runs) } : undefined,
         meaning: n.sem ? { ...n.sem, text: plain(n.sem.runs) } : undefined,
       })),
-      arrows: tree.arrows.map(a => ({ from: a.from.key, to: a.to.key, head: a.head, line: a.line, automatic: !!a.auto, plain: !!a.plain, chain: a.chain, headMovement: a.headMove })),
+      arrows: tree.arrows.map(a => ({ from: a.from.key, to: a.to.key, head: a.head, line: a.line, automatic: !!a.auto, plain: !!a.plain, agree: !!a.agree, failed: !!a.failed, chain: a.chain, headMovement: a.headMove })),
       warnings: tree.nodes.filter(n => n.sem?.error).map(n => ({ node: n.key, message: n.sem!.error })),
       build,
     } };

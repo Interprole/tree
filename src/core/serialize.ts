@@ -60,7 +60,10 @@ export function serialize(tree: DTree): string {
     if(word?.color)head+=';wordcolor='+word.color;
     if(word?.outlines?.length)head+=';wordoutline='+JSON.stringify(outlineSource(word.outlines));
     const parts: string[] = [];
-    if (n.features?.length) parts.push(`{${n.features.map((f) => runsToMarkup(f, false)).join(', ')}}`);
+    if (n.features?.length) {
+      const featText = n.featureSpecs?.length === n.features.length ? n.featureSpecs.map((f) => f.raw).join(', ') : n.features.map((f) => runsToMarkup(f, false)).join(', ');
+      parts.push(`{${featText}}`);
+    }
     if (n.triangle) parts.push('^' + n.children.filter((c) => c.kind === 'leaf').map((c) => go(c, '')).join(' '));
     const kids = n.triangle ? n.children.filter((c) => c.kind !== 'leaf') : terminalExpression ? n.children.filter((child) => child.src !== n.src) : n.children;
     const simple = kids.every((c) => c.kind === 'leaf' || c.children.length === 0 || (c.children.length === 1 && c.children[0].kind === 'leaf'));

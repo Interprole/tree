@@ -36,6 +36,15 @@ export interface TreeStyle {
   wordHandDrawn: boolean;
   arrowWidth: number;
   arrowPattern: 'solid' | 'dashed' | 'dotted';
+  agreeArrowPattern: 'solid' | 'dashed' | 'dotted';
+  agreeArrowColor: string;
+  agreeArrowWidth: number;
+  agreeArrowHead: 'end' | 'start' | 'both' | 'none';
+  agreeFailColor: string;
+  agreeFailMark: 'cross' | 'slash' | 'double-slash';
+  agreeShowLabel: boolean;
+  agreeDefaultLabel: string;
+  agreeLabelSide: 'auto' | 'outer' | 'inner' | 'above' | 'below' | 'left' | 'right';
   lineColor: string;
   /** non-terminal labels */
   nodeColor: string;
@@ -83,6 +92,15 @@ export const defaultStyle: TreeStyle = {
   wordHandDrawn: false,
   arrowWidth: 1.05,
   arrowPattern: 'solid',
+  agreeArrowPattern: 'dashed',
+  agreeArrowColor: '#1a1a1a',
+  agreeArrowWidth: 1.05,
+  agreeArrowHead: 'end',
+  agreeFailColor: '#b91c1c',
+  agreeFailMark: 'cross',
+  agreeShowLabel: true,
+  agreeDefaultLabel: 'Agree',
+  agreeLabelSide: 'auto',
   lineColor: '#1a1a1a',
   nodeColor: '#111111',
   leafColor: '#111111',
@@ -110,6 +128,15 @@ export function restoreStyle(saved: Partial<TreeStyle> = {}): TreeStyle {
     wordLineWidth: saved.wordLineWidth ?? saved.lineWidth ?? defaultStyle.wordLineWidth,
     wordLinePattern: saved.wordLinePattern ?? saved.linePattern ?? defaultStyle.wordLinePattern,
     wordHandDrawn: saved.wordHandDrawn ?? saved.handDrawn ?? defaultStyle.wordHandDrawn,
+    agreeArrowPattern: saved.agreeArrowPattern ?? defaultStyle.agreeArrowPattern,
+    agreeArrowColor: saved.agreeArrowColor ?? saved.arrowColor ?? defaultStyle.agreeArrowColor,
+    agreeArrowWidth: saved.agreeArrowWidth ?? saved.arrowWidth ?? defaultStyle.agreeArrowWidth,
+    agreeArrowHead: saved.agreeArrowHead ?? defaultStyle.agreeArrowHead,
+    agreeFailColor: saved.agreeFailColor ?? defaultStyle.agreeFailColor,
+    agreeFailMark: saved.agreeFailMark ?? defaultStyle.agreeFailMark,
+    agreeShowLabel: saved.agreeShowLabel ?? defaultStyle.agreeShowLabel,
+    agreeDefaultLabel: saved.agreeDefaultLabel ?? defaultStyle.agreeDefaultLabel,
+    agreeLabelSide: saved.agreeLabelSide ?? defaultStyle.agreeLabelSide,
   };
 }
 
@@ -129,6 +156,8 @@ export const presets: Record<PresetId, Partial<TreeStyle>> = {
     leavesAtBottom: false,
     copyStyle: 'angle',
     arrowColor: '#000000',
+    agreeArrowColor: '#000000',
+    agreeFailColor: '#000000',
     handDrawn: false,
     nodeBold: false,
     background: '#ffffff',
@@ -148,6 +177,7 @@ export const presets: Record<PresetId, Partial<TreeStyle>> = {
     leavesAtBottom: true,
     copyStyle: 'gray',
     arrowColor: '#c2410c',
+    agreeArrowColor: '#c2410c',
     handDrawn: false,
     nodeBold: true,
     background: '#ffffff',
@@ -167,6 +197,7 @@ export const presets: Record<PresetId, Partial<TreeStyle>> = {
     leavesAtBottom: false,
     copyStyle: 'strike',
     arrowColor: '#b91c1c',
+    agreeArrowColor: '#b91c1c',
     handDrawn: true,
     nodeBold: false,
     background: '#ffffff',

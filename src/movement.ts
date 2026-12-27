@@ -22,10 +22,18 @@ const cat = (n: ANode) => analyseLabel(parseRich(n.label, { primes: true }));
 const isHead = (n: ANode) => n.children.every((c) => c.kind === 'leaf') && cat(n).level === 0;
 
 /** the arrow is drawn by itself for this kind of movement (the global switch) */
-const arrowsOn = (a: DArrow) => (a.headMove || (!a.chain && !a.plain) ? build.value.headArrows : build.value.chainArrows);
+const arrowsOn = (a: DArrow) => (a.headMove || (!a.chain && !a.plain && !a.agree) ? build.value.headArrows : build.value.chainArrows);
+
+export type ArrowKind = 'plain' | 'movement' | 'agree';
 
 export function isMovement(a: DArrow): boolean {
-  return !a.plain && (!!a.chain || !!a.headMove || !!a.src);
+  return !a.plain && !a.agree && (!!a.chain || !!a.headMove || !!a.src);
+}
+
+export function arrowKind(a: DArrow): ArrowKind {
+  if (a.agree) return 'agree';
+  if (isMovement(a)) return 'movement';
+  return 'plain';
 }
 
 /** no style of its own: only the two ends (and maybe hide / visible) */
@@ -38,7 +46,7 @@ function sameMovement(src: string, keep: AArrow, ends: Pick<AArrow, 'from' | 'to
   const same = (x: AArrow) =>
     (x.from === ends.from && x.to === ends.to && x.fromOcc === ends.fromOcc && x.toOcc === ends.toOcc) ||
     (x.from === ends.to && x.to === ends.from && x.fromOcc === ends.toOcc && x.toOcc === ends.fromOcc);
-  return (doc.value?.arrows ?? []).filter((x) => x !== keep && !x.plain && same(x)).map((x) => lineChange(src, x, null));
+  return (doc.value?.arrows ?? []).filter((x) => x !== keep && !x.plain && !x.agree && same(x)).map((x) => lineChange(src, x, null));
 }
 
 /** a single undo step from the current code to the given one */
@@ -59,7 +67,7 @@ function lineChange(src: string, a: AArrow, line: string | null): E.TextChange {
 
 /** the arrow line written for a movement: its style, and hide/visible against the global switch */
 function movementLine(base: AArrow, ends: Pick<AArrow, 'from' | 'to' | 'fromOcc' | 'toOcc'>, on: boolean): string | null {
-  const next: AArrow = { ...base, ...ends, plain: undefined, hidden: undefined, visible: on ? undefined : true };
+  const next: AArrow = { ...base, ...ends, plain: undefined, agree: undefined, hidden: undefined, visible: on ? undefined : true };
   if (on && unstyled(next)) return null;
   return E.arrowLine(next);
 }
@@ -216,16 +224,18 @@ export function hideMovementArrow(a: DArrow) {
 
 /**
  * Undo a movement: the lower position of a chain becomes a constituent of its own again (a copy),
- * a head movement is no longer written on the head. keepArrow: a plain arrow stays between them.
+ * a head movement is no longer written on the head. keepArrow: a plain or agreement arrow stays between them.
  */
-export function unmove(a: DArrow, keepArrow: boolean) {
+export function unmove(a: DArrow, keepArrow: boolean | 'plain' | 'agree') {
   if (!editable.value || !doc.value) return;
+  const keep = keepArrow === true ? 'plain' : keepArrow === false ? null : keepArrow;
+  const keepExtra = keep === 'agree' ? { agree: true as const } : { plain: true as const };
   const d = doc.value;
   const src = source.value;
   const changes: E.TextChange[] = [];
   if (a.src) changes.push(lineChange(src, a.src, null));
   // head movement written on the head
-  const hm = a.headMove ?? (a.src && !a.plain && !a.chain ? { from: a.src.from, to: a.src.to } : null);
+  const hm = a.headMove ?? (a.src && !a.plain && !a.agree && !a.chain ? { from: a.src.from, to: a.src.to } : null);
   if (hm && !a.chain) {
     const head = d.ids.get(hm.from);
     if (head?.opts?.to === hm.to) changes.push(E.setOption(head, 'to', null).changes[0]);
@@ -238,8 +248,8 @@ export function unmove(a: DArrow, keepArrow: boolean) {
       if (!remaining) changes.push(E.setOption(target, 'headorder', null).changes[0]);
     }
     let next = E.applyChanges(src, changes);
-    if (keepArrow) next = next.replace(/\s*$/, '') + '\n' + E.arrowLine({ from: hm.from, to: hm.to, head: a.head, line: a.line, route: a.route, labels: a.src?.labels ?? [], color: a.color, plain: true }) + '\n';
-    commit(next, keepArrow ? undefined : null);
+    if (keep) next = next.replace(/\s*$/, '') + '\n' + E.arrowLine({ from: hm.from, to: hm.to, head: a.head, line: a.line, lineOwn: a.lineOwn, width: a.width, route: a.route, labels: a.src?.labels ?? [], color: a.color, ...keepExtra }) + '\n';
+    commit(next, keep ? undefined : null);
     return;
   }
   if (!a.chain) return;
@@ -264,7 +274,7 @@ export function unmove(a: DArrow, keepArrow: boolean) {
   }
   if (ref.text !== undefined) text = `[${def.label} ${ref.text.split(/\s*\|\s*/)[0]}]`;
   let copyId = '';
-  if (keepArrow) {
+  if (keep) {
     let k = 2;
     while (used.has(a.chain.id + k)) k++;
     copyId = a.chain.id + k;
@@ -286,12 +296,12 @@ export function unmove(a: DArrow, keepArrow: boolean) {
   }
   for (const p of d.posStyles) if (p.id === a.chain.id && p.occ === Math.max(a.chain.from, a.chain.to)) changes.push(lineChange(src, { ...(p as unknown as AArrow), span: p.span }, null));
   let next = E.applyChanges(src, changes);
-  if (keepArrow) {
+  if (keep) {
     const lowerIsFrom = a.chain.from > a.chain.to;
-    const line = E.arrowLine({ from: lowerIsFrom ? copyId : a.chain.id, to: lowerIsFrom ? a.chain.id : copyId, head: a.head, line: a.line, route: a.route, labels: a.src?.labels ?? [], color: a.color, plain: true });
+    const line = E.arrowLine({ from: lowerIsFrom ? copyId : a.chain.id, to: lowerIsFrom ? a.chain.id : copyId, head: a.head, line: a.line, lineOwn: a.lineOwn, width: a.width, route: a.route, labels: a.src?.labels ?? [], color: a.color, ...keepExtra });
     next = next.replace(/\s*$/, '') + '\n' + line + '\n';
   }
-  commit(next, keepArrow ? undefined : null);
+  commit(next, keep ? undefined : null);
 }
 
 function inlineChainPos(n: DNode, id: string): { node: ANode } | { ref: ARef } | null {
@@ -396,11 +406,15 @@ export function reverseArrow(a: DArrow) {
   }
 }
 
-/** Just an arrow again (plain), or movement. */
-export function setArrowKind(a: DArrow, movement: boolean) {
-  if (movement) return makeMovement(a);
-  if (a.chain || a.headMove) return unmove(a, true);
-  if (a.src) A.updateArrow(a, { plain: true, hidden: undefined, visible: undefined });
+/** Switch an arrow between plain, movement, and agreement. */
+export function setArrowKind(a: DArrow, target: ArrowKind | boolean) {
+  const kind: ArrowKind = target === true ? 'movement' : target === false ? 'plain' : target;
+  if (kind === 'movement') return makeMovement(a);
+  if (a.chain || a.headMove) return unmove(a, kind);
+  if (a.src) {
+    if (kind === 'agree') A.updateArrow(a, { plain: undefined, agree: true, hidden: undefined, visible: undefined });
+    else A.updateArrow(a, { plain: true, agree: undefined, hidden: undefined, visible: undefined });
+  }
 }
 
 /** Delete an arrow: a plain one goes; a movement arrow goes with or without its movement. */

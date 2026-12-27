@@ -1,10 +1,10 @@
-import { arrowEnd, layoutArrows } from './arrows';
+import { arrowEnd, cubicAt, layoutArrows } from './arrows';
 import type { ArrowGeom } from './arrows';
 import { edgeLenFor, noteSide, semDisplay, spelloutDomainNodes, spelloutRuns, spelloutSide } from './layout';
 import type { Layout } from './layout';
 import type { DArrow, DNode, DTree } from './model';
+import { parseRich, plain, LATEX_SYMBOLS } from './richtext';
 import type { Run, Runs } from './richtext';
-import { LATEX_SYMBOLS, plain } from './richtext';
 import type { Scene } from './scene';
 import type { TreeStyle } from './style';
 
@@ -179,7 +179,16 @@ function labelTex(n: DNode, style: TreeStyle): string {
   if(n.fontSize)t=`{\\fontsize{${px2pt(n.fontSize)}}{${px2pt(n.fontSize*1.2)}}\\selectfont ${t}}`;
   const lines = [t];
   if (n.features?.length) {
-    const f = n.features.map((x) => texRuns(x)).join('\\\\ ');
+    const f = n.features
+      .map((x, i) => {
+        const spec = n.featureSpecs?.[i];
+        if (spec?.slot) {
+          const slot = spec.checked ? '\\tfstrike{\\underline{\\hspace{1.2em}}}' : '\\underline{\\hspace{1.2em}}';
+          return texRuns(spec.runs) + slot + (spec.afterRuns?.length ? texRuns(spec.afterRuns) : '');
+        }
+        return texRuns(spec ? spec.runs : x);
+      })
+      .join('\\\\ ');
     lines.push(`{\\footnotesize$\\left[\\mbox{\\begin{tabular}{@{}l@{}}${f}\\end{tabular}}\\right]$}`);
   }
   const sem = semDisplay(n);
@@ -206,19 +215,50 @@ function endAnchor(a: DArrow, which: 'from' | 'to', layout: Layout | undefined, 
 
 function arrowTikz(a: DArrow, names: Map<DNode, string>, level: number, colors: Colors, geom: ArrowGeom | undefined, layout: Layout | undefined): string {
   const opts: string[] = [];
-  opts.push(a.head === 'both' ? '{Stealth}-{Stealth}' : a.head === 'start' ? '{Stealth}-' : a.head === 'none' ? '-' : '-{Stealth}');
-  const line=a.lineOwn||a.line!=='solid'?a.line:layout?.style.arrowPattern??'solid';
+  const style = layout?.style;
+  const effectiveHead = a.agree && !a.headOwn ? (style?.agreeArrowHead ?? 'end') : a.head;
+  opts.push(effectiveHead === 'both' ? '{Stealth}-{Stealth}' : effectiveHead === 'start' ? '{Stealth}-' : effectiveHead === 'none' ? '-' : '-{Stealth}');
+  const defaultPattern = a.agree ? (style?.agreeArrowPattern ?? 'dashed') : (style?.arrowPattern ?? 'solid');
+  const line = a.lineOwn || a.line !== 'solid' ? a.line : defaultPattern;
   if (line !== 'solid') opts.push(line);
-  const col = colors.name(a.color);
+  const effectiveColor = a.color ?? (a.agree ? (a.failed ? style?.agreeFailColor : style?.agreeArrowColor) : undefined);
+  const col = colors.name(effectiveColor);
   if (col) opts.push(col);
-  opts.push(a.width!==undefined||layout?.style.arrowWidth!==undefined?`line width=${px2pt(a.width??layout!.style.arrowWidth)}pt`:'semithick');
-  const label = a.labels
-    .map((l) => {
-      const side = l.side === 'auto' ? (a.route === 'under' ? 'below' : 'right') : l.side;
-      const shift = l.off ? `, xshift=${px2pt(l.off[0])}pt, yshift=${px2pt(-l.off[1])}pt` : '';
-      return ` node[midway, ${side}${shift}, font=\\small\\itshape]{${texRuns(l.runs, true)}}`;
-    })
-    .join('');
+  const effectiveWidth = a.width ?? (a.agree ? style?.agreeArrowWidth : style?.arrowWidth);
+  opts.push(effectiveWidth !== undefined ? `line width=${px2pt(effectiveWidth)}pt` : 'semithick');
+  const sideFromGeom = (g: ArrowGeom, idx: number, fallback: string): string => {
+    const gl = g.labels.find((x) => x.index === idx);
+    if (!gl) return fallback;
+    const mp = cubicAt(g, 0.5);
+    const dx = gl.x - mp[0];
+    const dy = gl.y - mp[1];
+    if (Math.abs(dy) >= Math.abs(dx)) return dy >= 0 ? 'below' : 'above';
+    return dx >= 0 ? 'right' : 'left';
+  };
+  const effLabels: { runs: Runs; side: DArrow['labels'][number]['side']; off?: [number, number]; index: number }[] =
+    a.labels.length > 0
+      ? a.labels
+      : a.agree && style?.agreeShowLabel && style.agreeDefaultLabel.trim()
+        ? [{ runs: parseRich(style.agreeDefaultLabel.trim()), side: style.agreeLabelSide, index: -1 }]
+        : [];
+  const labelNodes: string[] = [];
+  if (a.failed) {
+    const mark = style?.agreeFailMark === 'slash' ? '/' : style?.agreeFailMark === 'double-slash' ? '//' : '$\\times$';
+    const failCol = colors.name(a.color ?? style?.agreeFailColor);
+    labelNodes.push(` node[midway, sloped, inner sep=1pt${failCol ? ', text=' + failCol : ''}, font=\\bfseries]{${mark}}`);
+  }
+  for (const l of effLabels) {
+    const fallback = a.route === 'under' ? 'below' : 'right';
+    const side =
+      l.side === 'auto' || l.side === 'outer' || l.side === 'inner'
+        ? geom
+          ? sideFromGeom(geom, l.index, fallback)
+          : fallback
+        : l.side;
+    const shift = l.off ? `, xshift=${px2pt(l.off[0])}pt, yshift=${px2pt(-l.off[1])}pt` : '';
+    labelNodes.push(` node[midway, ${side}${shift}, font=\\small\\itshape]{${texRuns(l.runs, true)}}`);
+  }
+  const label = labelNodes.join('');
   const es = endAnchor(a, 'from', layout, geom);
   const et = endAnchor(a, 'to', layout, geom);
   const sa = `${names.get(es.node)!}.${es.anchor}`;

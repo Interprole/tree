@@ -18,7 +18,7 @@ class Fail extends Error {
 const isWs = (c: string | undefined) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === ' ';
 const ID_RE = /[\p{L}\p{N}_\-.:]/u;
 const NODE_OPTS = new Set(['edge', 'width', 'edgeline', 'len', 'spread', 'size', 'wordsize', 'wordcolor', 'outline', 'wordoutline', 'wordedge', 'wordwidth', 'wordlen', 'wordline', 'sem', 'color', 'branch', 'link', 'to', 'headorder', 'spell', 'spellside', 'spellfail', 'copyspell']);
-const LABEL_RE = /^(left|right|above|below)?"((?:[^"\\]|\\.)*)"(?:@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?))?/;
+const LABEL_RE = /^(left|right|above|below|outer|inner)?"((?:[^"\\]|\\.)*)"(?:@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?))?/;
 
 /** side"text"@dx,dy at the start of s */
 export function matchLabel(s: string): { side: LabelSide; text: string; off?: [number, number]; length: number } | null {
@@ -488,6 +488,7 @@ class Parser {
       from: m[1],
       to: m[4],
       head,
+      ...(op !== '->' ? { headOwn: true } : {}),
       line: 'solid',
       route: 'under',
       labels: [],
@@ -497,7 +498,7 @@ class Parser {
     if (m[5]) arrow.toOcc = Number(m[5]);
     const rest = line.slice(m[0].length);
     const off = start + m[0].length;
-    const tokRe = /\s*((?:left|right|above|below)?"(?:[^"\\]|\\.)*"(?:@-?[\d.]+,-?[\d.]+)?|\S+)/gy;
+    const tokRe = /\s*((?:left|right|above|below|outer|inner)?"(?:[^"\\]|\\.)*"(?:@-?[\d.]+,-?[\d.]+)?|\S+)/gy;
     let t: RegExpExecArray | null;
     while ((t = tokRe.exec(rest))) {
       const tok = t[1];
@@ -509,7 +510,9 @@ class Parser {
       else if (tok === 'under' || tok === 'curve') arrow.route = tok;
       else if (tok === 'hide') arrow.hidden = true;
       else if (tok === 'visible') arrow.visible = true;
-      else if (tok === 'plain') arrow.plain = true;
+      else if (tok === 'plain') { arrow.plain = true; arrow.agree = undefined; }
+      else if (tok === 'agree') { arrow.agree = true; arrow.plain = undefined; }
+      else if (tok === 'fail') arrow.failed = true;
       else if (/^(out|in)=(below|above|left|right)$/.test(tok)) {
         const [k, v] = tok.split('=') as ['out' | 'in', 'below'];
         if (k === 'out') arrow.outSide = v;
@@ -533,7 +536,7 @@ class Parser {
         const nums = tok.slice(5).split(',').map(Number);
         if (nums.some((n) => !Number.isFinite(n))) this.fail('bend= expects numbers, e.g. bend=0,20', tokFrom, tokFrom + tok.length);
         arrow.bend = [nums.length > 1 ? nums[0] : 0, nums.length > 1 ? nums[1] : nums[0]];
-      } else this.fail(`Unknown arrow option "${tok}". Use solid, dashed, dotted, width=2, plain, hide, visible, out=below|above|left|right, in=…, from=node, to=node, "label", @colour, bend=x,y or via=x,y;x,y`, tokFrom, tokFrom + tok.length);
+      } else this.fail(`Unknown arrow option "${tok}". Use solid, dashed, dotted, width=2, plain, agree, fail, hide, visible, out=below|above|left|right, in=…, from=node, to=node, "label", @colour, bend=x,y or via=x,y;x,y`, tokFrom, tokFrom + tok.length);
     }
     this.i = lineEnd;
     return arrow;

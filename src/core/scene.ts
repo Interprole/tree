@@ -1,5 +1,6 @@
-import { geomEnd, geomPath, layoutArrows } from './arrows';
+import { cubicAt, geomEnd, geomPath, layoutArrows } from './arrows';
 import type { ArrowGeom } from './arrows';
+import { FEATURE_SLOT_EM } from './features';
 import { displayLabel, fontFor, layoutTree, NOTE_SCALE, noteSide, semDisplay, spelloutDomains, spelloutPosition, spelloutRuns } from './layout';
 import type { Box, Layout, LNode } from './layout';
 import { runsWidth, SC_SCALE, SCRIPT_SCALE } from './measure';
@@ -165,6 +166,7 @@ export function scaleStyle(style: TreeStyle, k: number): TreeStyle {
     wordLineWidth: style.wordLineWidth * k,
     wordLineLength: style.wordLineLength * k,
     arrowWidth: style.arrowWidth * k,
+    agreeArrowWidth: style.agreeArrowWidth * k,
     edgeGap: style.edgeGap * k,
   };
 }
@@ -314,8 +316,23 @@ export function buildScene(tree: DTree, style: TreeStyle, measure: Measure, layo
       prims.push({ t: 'path', d: `M${f(lx + tick)} ${f(top)}L${f(lx)} ${f(top)}L${f(lx)} ${f(top + height)}L${f(lx + tick)} ${f(top + height)}`, stroke: color, width: bw, role: 'bracket', node: n.key });
       prims.push({ t: 'path', d: `M${f(rx - tick)} ${f(top)}L${f(rx)} ${f(top)}L${f(rx)} ${f(top + height)}L${f(rx - tick)} ${f(top + height)}`, stroke: color, width: bw, role: 'bracket', node: n.key });
       n.features.forEach((feat, i) => {
-        const { pieces } = runsPieces(feat, X(ln.x) - innerW / 2, top + fs * 0.95 + i * m.featureLineH, fs, false, false, measure, style.font);
-        prims.push({ t: 'text', pieces, color, font: style.font, role: 'feature', node: n.key });
+        const spec = n.featureSpecs?.[i];
+        const fx = X(ln.x) - innerW / 2;
+        const fy = top + fs * 0.95 + i * m.featureLineH;
+        const drawn = drawRuns(spec ? spec.runs : feat, fx, fy, fs, false, false, color, 'feature', n.key);
+        if (spec?.slot) {
+          const sx1 = fx + drawn.width;
+          const sx2 = sx1 + fs * FEATURE_SLOT_EM;
+          const sy = fy + fs * 0.08;
+          prims.push({ t: 'path', d: `M${f(sx1)} ${f(sy)}L${f(sx2)} ${f(sy)}`, stroke: color, width: Math.max(0.7, fs * 0.065), role: 'deco', node: n.key });
+          if (spec.checked) {
+            const stY = fy - fs * 0.3;
+            prims.push({ t: 'path', d: `M${f(sx1)} ${f(stY)}L${f(sx2)} ${f(stY)}`, stroke: color, width: Math.max(0.7, fs * 0.06), role: 'deco', node: n.key });
+          }
+          if (spec.afterRuns?.length) {
+            drawRuns(spec.afterRuns, sx2, fy, fs, false, false, color, 'feature', n.key);
+          }
+        }
       });
       y += b.featureH;
     }
@@ -383,12 +400,14 @@ export function buildScene(tree: DTree, style: TreeStyle, measure: Measure, layo
   const arrowHits: ArrowHit[] = [];
   geoms.forEach((g, i) => {
     const a = g.arrow;
-    const color = a.color ?? style.arrowColor;
+    const color = a.color ?? (a.agree ? (a.failed ? style.agreeFailColor : style.agreeArrowColor) : style.arrowColor);
     const hl = m.fs * 0.45;
     const map = (q: [number, number]): [number, number] => [X(q[0]), Y(q[1])];
     const d = geomPath(g, map);
-    const width = a.width ?? style.arrowWidth;
-    const dash = dashFor(a.lineOwn || a.line !== 'solid' ? a.line : style.arrowPattern);
+    const width = a.width ?? (a.agree ? style.agreeArrowWidth : style.arrowWidth);
+    const defaultPattern = a.agree ? style.agreeArrowPattern : style.arrowPattern;
+    const dash = dashFor(a.lineOwn || a.line !== 'solid' ? a.line : defaultPattern);
+    const effectiveHead = a.agree && !a.headOwn ? style.agreeArrowHead : a.head;
     prims.push({ t: 'path', d, stroke: color, width, dash, role: 'arrow', arrow: i });
     const head = ([tip, from]: [[number, number], [number, number]]) => {
       let vx = tip[0] - from[0];
@@ -403,14 +422,49 @@ export function buildScene(tree: DTree, style: TreeStyle, measure: Measure, layo
       const back = 0.25;
       return `M${f(X(tip[0]))} ${f(Y(tip[1]))}L${f(X(bx + wx))} ${f(Y(by + wy))}L${f(X(tip[0] - vx * hl * (1 - back)))} ${f(Y(tip[1] - vy * hl * (1 - back)))}L${f(X(bx - wx))} ${f(Y(by - wy))}Z`;
     };
-    if (a.head === 'end' || a.head === 'both') prims.push({ t: 'path', d: head(geomEnd(g, 'end')), fill: color, role: 'arrowhead', arrow: i });
-    if (a.head === 'start' || a.head === 'both') prims.push({ t: 'path', d: head(geomEnd(g, 'start')), fill: color, role: 'arrowhead', arrow: i });
+    if (effectiveHead === 'end' || effectiveHead === 'both') prims.push({ t: 'path', d: head(geomEnd(g, 'end')), fill: color, role: 'arrowhead', arrow: i });
+    if (effectiveHead === 'start' || effectiveHead === 'both') prims.push({ t: 'path', d: head(geomEnd(g, 'start')), fill: color, role: 'arrowhead', arrow: i });
+    if (a.failed) {
+      const mp = cubicAt(g, 0.5);
+      const p1 = cubicAt(g, 0.46);
+      const p2 = cubicAt(g, 0.54);
+      const vlen = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) || 1;
+      const tx = (p2[0] - p1[0]) / vlen;
+      const ty = (p2[1] - p1[1]) / vlen;
+      const nx = -ty;
+      const ny = tx;
+      const sz = Math.max(4.5, m.fs * 0.28);
+      const failColor = a.color ?? style.agreeFailColor;
+      const fw = Math.max(1.2, width * 1.25);
+      const [cx, cy] = [X(mp[0]), Y(mp[1])];
+      let fd = '';
+      if (style.agreeFailMark === 'cross') {
+        const ax = (tx + nx) * sz;
+        const ay = (ty + ny) * sz;
+        const bx = (tx - nx) * sz;
+        const by = (ty - ny) * sz;
+        fd = `M${f(cx - ax)} ${f(cy - ay)}L${f(cx + ax)} ${f(cy + ay)}M${f(cx - bx)} ${f(cy - by)}L${f(cx + bx)} ${f(cy + by)}`;
+      } else if (style.agreeFailMark === 'slash') {
+        const ax = (tx * 0.45 + nx) * sz * 1.15;
+        const ay = (ty * 0.45 + ny) * sz * 1.15;
+        fd = `M${f(cx - ax)} ${f(cy - ay)}L${f(cx + ax)} ${f(cy + ay)}`;
+      } else {
+        const ax = (tx * 0.45 + nx) * sz * 1.1;
+        const ay = (ty * 0.45 + ny) * sz * 1.1;
+        const ox = tx * sz * 0.42;
+        const oy = ty * sz * 0.42;
+        fd = `M${f(cx - ox - ax)} ${f(cy - oy - ay)}L${f(cx - ox + ax)} ${f(cy - oy + ay)}M${f(cx + ox - ax)} ${f(cy + oy - ay)}L${f(cx + ox + ax)} ${f(cy + oy + ay)}`;
+      }
+      prims.push({ t: 'path', d: fd, stroke: failColor, width: fw, role: 'deco', arrow: i });
+    }
     for (const l of g.labels) {
-      const runs = a.labels.find((x) => x.index === l.index)!.runs;
+      const runs = l.runs ?? a.labels.find((x) => x.index === l.index)!.runs;
       const lx = X(l.x) - l.w / 2;
       const ly = Y(l.y);
       drawRuns(runs, lx, ly, arrowFs, true, false, color, 'arrowlabel');
-      labelHits.push({ kind: 'arrow', owner: i, index: l.index, box: { x1: lx - 2, y1: ly - arrowFs, x2: lx + l.w + 2, y2: ly + arrowFs * 0.3 } });
+      if (!l.virtual && l.index >= 0) {
+        labelHits.push({ kind: 'arrow', owner: i, index: l.index, box: { x1: lx - 2, y1: ly - arrowFs, x2: lx + l.w + 2, y2: ly + arrowFs * 0.3 } });
+      }
     }
     const segs = g.segs.map((c) => c.map(map) as typeof c);
     arrowHits.push({ index: i, geom: { ...g, segs, knots: g.knots.map(map), mid: map(g.mid), handle: map(g.handle) }, d });

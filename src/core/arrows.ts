@@ -1,5 +1,7 @@
 import type { Box, Layout, LNode } from './layout';
 import type { DArrow, DNode } from './model';
+import { parseRich } from './richtext';
+import type { Runs } from './richtext';
 import { metricsFor } from './style';
 
 type P = [number, number];
@@ -17,7 +19,7 @@ export interface ArrowGeom {
   /** the draggable handle of an arrow without bend points (lowest point / apex of the curve) */
   handle: P;
   /** label positions (centre, baseline) and widths */
-  labels: { x: number; y: number; w: number; index: number }[];
+  labels: { x: number; y: number; w: number; index: number; virtual?: boolean; runs?: Runs }[];
   level: number;
   /** curve arrows: unit vector pointing outwards */
   outward?: P;
@@ -895,6 +897,63 @@ export function layoutArrows(layout: Layout, arrows: DArrow[], labelWidth?: Labe
     const g = geomOf.get(a);
     if (g) geoms.push(g);
   }
+  const placedLabelBoxes: Box[] = [];
+  const boxesOverlap = (a: Box, b: Box, pad = 2) =>
+    a.x1 - pad < b.x2 && a.x2 + pad > b.x1 && a.y1 - pad < b.y2 && a.y2 + pad > b.y1;
+  const pointInBox = (px: number, py: number, b: Box, pad = 2) =>
+    px >= b.x1 - pad && px <= b.x2 + pad && py >= b.y1 - pad && py <= b.y2 + pad;
+  const normalsAt = (g: ArrowGeom, t: number): { pt: P; tan: P; outN: P; inN: P } => {
+    const pt = cubicAt(g, t);
+    const p1 = cubicAt(g, Math.max(0, t - 0.02));
+    const p2 = cubicAt(g, Math.min(1, t + 0.02));
+    const tan = unit([p2[0] - p1[0], p2[1] - p1[1]]);
+    const nA: P = [-tan[1], tan[0]];
+    const nB: P = [tan[1], -tan[0]];
+    const s = g.segs[0][0];
+    const e = g.segs[g.segs.length - 1][3];
+    const chordMid: P = [(s[0] + e[0]) / 2, (s[1] + e[1]) / 2];
+    const bow: P = [pt[0] - chordMid[0], pt[1] - chordMid[1]];
+    let outN: P;
+    if (Math.hypot(bow[0], bow[1]) > 2) {
+      outN = nA[0] * bow[0] + nA[1] * bow[1] >= 0 ? nA : nB;
+    } else {
+      const tc = boxCentre(layout.box);
+      const away: P = [pt[0] - tc[0], pt[1] - tc[1]];
+      outN = nA[0] * away[0] + nA[1] * away[1] >= 0 ? nA : nB;
+    }
+    return { pt, tan, outN, inN: [-outN[0], -outN[1]] };
+  };
+  const placeAlongNormal = (anchorPt: P, normal: P, w: number, lh: number, extraGap: number, stackIndex: number): { x: number; y: number; box: Box } => {
+    const dist = Math.abs(normal[0]) * (w / 2) + Math.abs(normal[1]) * (lh * 0.55) + extraGap + stackIndex * lh;
+    const cx = anchorPt[0] + normal[0] * dist;
+    const cy = anchorPt[1] + normal[1] * dist;
+    const baselineY = cy + lh * 0.3;
+    const lb: Box = { x1: cx - w / 2 - 2, y1: baselineY - lh * 0.85, x2: cx + w / 2 + 2, y2: baselineY + lh * 0.25 };
+    return { x: cx, y: baselineY, box: lb };
+  };
+  const scoreLabelBox = (lb: Box): number => {
+    let score = 0;
+    const f = field();
+    for (const o of f.boxes) if (boxesOverlap(lb, o.box, 2)) score += 1000;
+    const edges: Seg[] = [
+      { x1: lb.x1, y1: lb.y1, x2: lb.x2, y2: lb.y1 },
+      { x1: lb.x2, y1: lb.y1, x2: lb.x2, y2: lb.y2 },
+      { x1: lb.x2, y1: lb.y2, x2: lb.x1, y2: lb.y2 },
+      { x1: lb.x1, y1: lb.y2, x2: lb.x1, y2: lb.y1 },
+    ];
+    for (const seg of f.segs) {
+      if (pointInBox(seg.x1, seg.y1, lb, 1) || pointInBox(seg.x2, seg.y2, lb, 1) || edges.some((ed) => cross(seg, ed))) {
+        score += 250;
+      }
+    }
+    for (const path of placedPaths) {
+      for (const [px, py] of path) {
+        if (pointInBox(px, py, lb, 1.5)) score += 150;
+      }
+    }
+    for (const pl of placedLabelBoxes) if (boxesOverlap(lb, pl, 2)) score += 500;
+    return score;
+  };
   for (const g of geoms) {
     for (const [x, y] of geomSample(g, 8)) {
       box.x1 = Math.min(box.x1, x - 6);
@@ -902,35 +961,77 @@ export function layoutArrows(layout: Layout, arrows: DArrow[], labelWidth?: Labe
       box.y1 = Math.min(box.y1, y - 6);
       box.y2 = Math.max(box.y2, y + 6);
     }
-    // labels: auto = below an "under" arrow / outside a curve; or above, below, left, right; plus drag offset
+    // labels: explicit labels, or synthesized default label for agreement arrows when enabled
+    const defaultText = style.agreeDefaultLabel.trim();
+    const effLabels: { runs: Runs; side: DArrow['labels'][number]['side']; off?: [number, number]; index: number; virtual?: boolean }[] =
+      g.arrow.labels.length > 0
+        ? g.arrow.labels
+        : g.arrow.agree && style.agreeShowLabel && defaultText
+          ? [{ runs: parseRich(defaultText), side: style.agreeLabelSide, index: -1, virtual: true }]
+          : [];
     const lh = m.fs * 0.95;
+    const failPad = g.arrow.failed ? 4 : 0;
+    const baseGap = 4 + failPad;
+    const midN = normalsAt(g, 0.5);
+    g.outward = midN.outN;
     let stackBelow = 0;
     let stackAbove = 0;
-    for (const l of g.arrow.labels) {
+    let stackOuter = 0;
+    let stackInner = 0;
+    for (const l of effLabels) {
       const w = labelWidth ? labelWidth(l.runs) : l.runs.reduce((s, r) => s + r.text.length, 0) * m.fs * 0.45;
-      const [hx, hy] = cubicAt(g, 0.5);
+      const [hx, hy] = midN.pt;
       let x = hx;
       let y = hy;
-      let side = l.side;
-      if (side === 'auto') {
-        const ys = [g.segs[0][0][1], g.segs[g.segs.length - 1][3][1]];
-        side = hy >= Math.max(...ys) - 2 ? 'below' : hy <= Math.min(...ys) + 2 ? 'above' : 'right';
-      }
-      if (side === 'below') {
-        y = hy + lh * (1 + stackBelow);
-        stackBelow++;
-      } else if (side === 'above') {
-        y = hy - lh * (0.6 + stackAbove);
-        stackAbove++;
+      let lb: Box;
+      if (l.side === 'auto' && g.arrow.agree) {
+        const candidates: { x: number; y: number; box: Box; score: number }[] = [];
+        for (const t of [0.5, 0.4, 0.6]) {
+          const nt = normalsAt(g, t);
+          const offPenalty = t === 0.5 ? 0 : 25;
+          const outP = placeAlongNormal(nt.pt, nt.outN, w, lh, baseGap, 0);
+          candidates.push({ ...outP, score: scoreLabelBox(outP.box) + offPenalty });
+          const inP = placeAlongNormal(nt.pt, nt.inN, w, lh, baseGap, 0);
+          candidates.push({ ...inP, score: scoreLabelBox(inP.box) + 5 + offPenalty });
+          if (t === 0.5 && candidates.some((c) => c.score <= 5)) break;
+        }
+        candidates.sort((a, b) => a.score - b.score);
+        const best = candidates[0];
+        x = best.x;
+        y = best.y;
+        lb = best.box;
+      } else if (l.side === 'outer' || l.side === 'inner') {
+        const n = l.side === 'outer' ? midN.outN : midN.inN;
+        const st = l.side === 'outer' ? stackOuter++ : stackInner++;
+        const placed = placeAlongNormal(midN.pt, n, w, lh, baseGap, st);
+        x = placed.x;
+        y = placed.y;
+        lb = placed.box;
       } else {
-        x = side === 'left' ? hx - w / 2 - 8 : hx + w / 2 + 8;
-        y = hy + m.fs * 0.3 + lh * (side === 'left' ? stackAbove++ : stackBelow++);
+        let side = l.side;
+        if (side === 'auto') {
+          const ys = [g.segs[0][0][1], g.segs[g.segs.length - 1][3][1]];
+          side = hy >= Math.max(...ys) - 2 ? 'below' : hy <= Math.min(...ys) + 2 ? 'above' : 'right';
+        }
+        if (side === 'below') {
+          y = hy + lh * (1 + stackBelow) + failPad;
+          stackBelow++;
+        } else if (side === 'above') {
+          y = hy - lh * (0.6 + stackAbove) - failPad;
+          stackAbove++;
+        } else {
+          x = side === 'left' ? hx - w / 2 - 8 - failPad : hx + w / 2 + 8 + failPad;
+          y = hy + m.fs * 0.3 + lh * (side === 'left' ? stackAbove++ : stackBelow++);
+        }
+        lb = { x1: x - w / 2 - 2, y1: y - lh * 0.85, x2: x + w / 2 + 2, y2: y + lh * 0.25 };
       }
       if (l.off) {
         x += l.off[0];
         y += l.off[1];
+        lb = { x1: lb.x1 + l.off[0], y1: lb.y1 + l.off[1], x2: lb.x2 + l.off[0], y2: lb.y2 + l.off[1] };
       }
-      g.labels.push({ x, y, w, index: l.index });
+      placedLabelBoxes.push(lb);
+      g.labels.push({ x, y, w, index: l.index, ...(l.virtual ? { virtual: true, runs: l.runs } : {}) });
       box.x1 = Math.min(box.x1, x - w / 2 - 4);
       box.x2 = Math.max(box.x2, x + w / 2 + 4);
       box.y1 = Math.min(box.y1, y - m.fs);

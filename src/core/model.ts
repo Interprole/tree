@@ -1,4 +1,5 @@
 import type { AArrow, ALeaf, ANode, ArrowHead, ArrowLine, ArrowRoute, LabelSide } from './ast';
+import type { DFeature } from './features';
 import type { Runs } from './richtext';
 import type { Outline } from './outlines';
 
@@ -22,6 +23,8 @@ export interface DNode {
   id?: string;
   triangle?: boolean;
   features?: Runs[];
+  /** structured valuation metadata aligned with `features` */
+  featureSpecs?: DFeature[];
   gloss?: Runs[];
   /** lower copy in a movement chain: rendered grey / struck through */
   copy?: boolean;
@@ -116,6 +119,12 @@ export interface DArrow {
   via?: [number, number][];
   /** just an arrow, not head movement */
   plain?: boolean;
+  /** agreement (Agree) arrow between probe and goal */
+  agree?: boolean;
+  /** failed agreement (crossed out) */
+  failed?: boolean;
+  /** explicit arrowhead operator (not default '->') */
+  headOwn?: boolean;
   /** where it leaves / enters (default: chosen) */
   outSide?: 'below' | 'above' | 'left' | 'right';
   inSide?: 'below' | 'above' | 'left' | 'right';

@@ -34,8 +34,13 @@ for (const [key, value] of Object.entries(defaultStyle)) {
 }
 Object.assign(styleProperties, {
   font: choice(...Object.keys(FONT_FAMILIES)), fontSize: number(6, 96), padding: number(0, 160),
-  lineWidth: number(0, 20), wordLineWidth: number(0, 20), lineLength: number(-60, 240), wordLineLength: number(-60, 240), arrowWidth: number(0, 20), sheetWidth: number(0, 8192), sheetHeight: number(0, 8192),
-  linePattern: choice('solid', 'dashed', 'dotted'), wordLinePattern: choice('solid', 'dashed', 'dotted'), arrowPattern: choice('solid', 'dashed', 'dotted'), copyStyle: choice('regular', 'gray', 'strike', 'angle'),
+  lineWidth: number(0, 20), wordLineWidth: number(0, 20), lineLength: number(-60, 240), wordLineLength: number(-60, 240), arrowWidth: number(0, 20), agreeArrowWidth: number(0, 20), sheetWidth: number(0, 8192), sheetHeight: number(0, 8192),
+  linePattern: choice('solid', 'dashed', 'dotted'), wordLinePattern: choice('solid', 'dashed', 'dotted'), arrowPattern: choice('solid', 'dashed', 'dotted'), agreeArrowPattern: choice('solid', 'dashed', 'dotted'),
+  agreeArrowHead: choice('end', 'start', 'both', 'none'),
+  agreeFailMark: choice('cross', 'slash', 'double-slash'),
+  agreeDefaultLabel: { type: 'string', minLength: 0, maxLength: 64 },
+  agreeLabelSide: choice('auto', 'outer', 'inner', 'above', 'below', 'left', 'right'),
+  copyStyle: choice('regular', 'gray', 'strike', 'angle'),
 });
 export const styleSchema = object(styleProperties);
 export const algorithmSchema: Schema = { anyOf: [

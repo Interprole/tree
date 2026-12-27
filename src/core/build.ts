@@ -1,4 +1,5 @@
 import type { ADoc, ALeaf, ANode, APosStyle } from './ast';
+import { parseFeature } from './features';
 import { analyseLabel, applyXbar } from './modes';
 import type { XbarOptions } from './modes';
 import { collectNodes, relink } from './model';
@@ -162,7 +163,10 @@ export function buildTree(doc: ADoc, opts: BuildOptions = defaultBuildOptions): 
       label = stripAngles(label);
       d.label = label;
     }
-    if (a.features) d.features = a.features.map((f) => parseRich(f));
+    if (a.features) {
+      d.featureSpecs = a.features.map(parseFeature);
+      d.features = d.featureSpecs.map((f) => f.displayRuns);
+    }
     if (a.gloss) d.gloss = a.gloss.map((g) => parseRich(g, { smallCaps: true }));
     if (a.sem !== undefined) {
       try {
@@ -242,9 +246,9 @@ export function buildTree(doc: ADoc, opts: BuildOptions = defaultBuildOptions): 
   const legacy = new Set<DArrow>();
   doc.arrows.forEach((a, index) => {
     const labels = a.labels.map((l, i) => ({ runs: parseRich(l.text), side: l.side, off: l.off, index: i }));
-    const styled = (from: DNode, to: DNode, extra: Partial<DArrow> = {}): DArrow => ({ from, to, head: a.head, line: a.line, lineOwn: a.lineOwn, width: a.width, route: a.route, labels, color: a.color, bend: a.bend ?? [0, 0], via: a.via, plain: a.plain, fromAt: a.fromAt, toAt: a.toAt, outSide: a.outSide, inSide: a.inSide, src: a, index, ...extra });
+    const styled = (from: DNode, to: DNode, extra: Partial<DArrow> = {}): DArrow => ({ from, to, head: a.head, headOwn: a.headOwn, line: a.line, lineOwn: a.lineOwn, width: a.width, route: a.route, labels, color: a.color, bend: a.bend ?? [0, 0], via: a.via, plain: a.plain, agree: a.agree, failed: a.failed, fromAt: a.fromAt, toAt: a.toAt, outSide: a.outSide, inSide: a.inSide, src: a, index, ...extra });
     // a link of a chain
-    if (a.from === a.to && a.fromOcc && a.toOcc && !a.plain) {
+    if (a.from === a.to && a.fromOcc && a.toOcc && !a.plain && !a.agree) {
       if (opts.chains === 'multidominance') return;
       const from = resolve(a.from, a.fromOcc);
       const to = resolve(a.to, a.toOcc);
@@ -257,7 +261,7 @@ export function buildTree(doc: ADoc, opts: BuildOptions = defaultBuildOptions): 
     const to = resolve(a.to, a.toOcc);
     if (!from || !to || from === to) return;
     // the arrow of a head movement written on the head
-    const hm = !a.plain && headMoves.find((m) => m.from === from && m.to === to);
+    const hm = !a.plain && !a.agree && headMoves.find((m) => m.from === from && m.to === to);
     if (hm) {
       covered.push([from, to]);
       if (!a.hidden && (opts.headArrows || a.visible)) arrows.push(styled(from, to, { headMove: { from: a.from, to: a.to } }));
@@ -265,12 +269,12 @@ export function buildTree(doc: ADoc, opts: BuildOptions = defaultBuildOptions): 
     }
     if (a.hidden) {
       // an arrow written the older way: hidden, its head movement stays
-      if (!a.plain) silentMoves.push(styled(from, to));
+      if (!a.plain && !a.agree) silentMoves.push(styled(from, to));
       covered.push([from, to]);
       return;
     }
     const d = styled(from, to);
-    if (!a.plain) legacy.add(d);
+    if (!a.plain && !a.agree) legacy.add(d);
     arrows.push(d);
   });
   if (opts.chains !== 'multidominance' && opts.chainArrows) {
@@ -514,7 +518,10 @@ function resolveChains(root: DNode, occFlags: Map<ANode, Map<DNode, OccInfo>>, o
       }
       // features, notes and the edge above of this position only
       const L = info.L;
-      if (L?.features) inst.features = L.features.map((f) => parseRich(f));
+      if (L?.features) {
+        inst.featureSpecs = L.features.map(parseFeature);
+        inst.features = inst.featureSpecs.map((f) => f.displayRuns);
+      }
       if (L?.notes) inst.notes = [...(inst.notes ?? []), ...L.notes.map((n, j) => ({ runs: parseRich(n.text), side: n.side, off: n.off, index: POS_NOTE + j, pos: { id: s.id!, occ: i + 1 } }))];
       if (L?.edge) inst.edgeColor = L.edge;
       if (L?.width && Number.isFinite(Number(L.width))) inst.edgeWidth = Number(L.width);
@@ -583,7 +590,7 @@ function hideLeaves(n: DNode) {
 function applyHeadMovement(root: DNode, nodes: DNode[], arrows: DArrow[], opts: BuildOptions): Set<DArrow> {
   const head = (n: DNode) => (n.kind === 'leaf' ? n.parents[0] : n);
   const moves = arrows
-    .filter((a) => !a.auto && !a.plain && !a.headMove)
+    .filter((a) => !a.auto && !a.plain && !a.agree && !a.headMove)
     .map((a) => ({ from: head(a.from), to: head(a.to), arrow: a }))
     .filter((m) => m.from && m.to && m.from !== m.to && isHead(m.from) && isHead(m.to));
   const moved = new Set(moves.map((m) => m.arrow));

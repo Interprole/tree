@@ -56,10 +56,14 @@ export function clearElementOverrides(text:string,keys:string[]):string {
     }
     for(const a of d.arrows) {
       let patch:Partial<typeof a>|null=null;
-      if(key==='arrowColor'&&a.color) patch={color:undefined};
-      if(key==='arrowWidth'&&a.width!==undefined) patch={width:undefined};
-      if(key==='arrowPattern'&&(a.lineOwn||a.line!=='solid')) patch={line:'solid',lineOwn:undefined};
-      if((key==='chainArrows'||key==='headArrows')&&!a.plain&&(a.hidden||a.visible)) {
+      if(key==='arrowColor'&&!a.agree&&a.color) patch={color:undefined};
+      if(key==='agreeArrowColor'&&a.agree&&a.color) patch={color:undefined};
+      if(key==='arrowWidth'&&!a.agree&&a.width!==undefined) patch={width:undefined};
+      if(key==='agreeArrowWidth'&&a.agree&&a.width!==undefined) patch={width:undefined};
+      if(key==='agreeArrowHead'&&a.agree&&a.headOwn) patch={head:'end',headOwn:undefined};
+      if(key==='arrowPattern'&&!a.agree&&(a.lineOwn||a.line!=='solid')) patch={line:'solid',lineOwn:undefined};
+      if(key==='agreeArrowPattern'&&a.agree&&(a.lineOwn||a.line!=='solid')) patch={line:'solid',lineOwn:undefined};
+      if((key==='chainArrows'||key==='headArrows')&&!a.plain&&!a.agree&&(a.hidden||a.visible)) {
         const chain=a.from===a.to&&!!a.fromOcc;
         if(chain===(key==='chainArrows')) patch={hidden:undefined,visible:undefined};
       }

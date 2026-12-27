@@ -62,7 +62,7 @@ export interface ARef {
   span: Span;
 }
 
-export type LabelSide = 'auto' | 'left' | 'right' | 'above' | 'below';
+export type LabelSide = 'auto' | 'outer' | 'inner' | 'left' | 'right' | 'above' | 'below';
 
 /** a label of an arrow or a note of a node: side"text"@dx,dy */
 export interface ALabel {
@@ -101,6 +101,12 @@ export interface AArrow {
   via?: [number, number][];
   /** just an arrow: never head movement (no strike-through, no complex head) */
   plain?: boolean;
+  /** agreement (Agree) arrow between probe and goal (dashed by default, never movement) */
+  agree?: boolean;
+  /** failed agreement (crossed out with × / slash) */
+  failed?: boolean;
+  /** explicit arrowhead operator (not default '->') */
+  headOwn?: boolean;
   /** where the arrow leaves its source and enters its target (default: chosen) */
   outSide?: 'below' | 'above' | 'left' | 'right';
   inSide?: 'below' | 'above' | 'left' | 'right';

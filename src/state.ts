@@ -17,6 +17,8 @@ import { examples } from './examples';
 import type { Example } from './examples';
 import type { LexicalEntry, NSAlgorithm, NSAlgorithmSettings, DerivationStep } from './core/nanosyntax';
 import { derivationDisplaySource, lexicalEntrySource, resolveNSAlgorithm } from './core/nanosyntax';
+import { defaultAgreeSettings, normalizeAgreeSettings } from './core/agree';
+import type { AgreeResult, AgreeSettings } from './core/agree';
 import { loadFont } from './fonts';
 
 /* ------------------------------------------------------------ settings */
@@ -46,8 +48,11 @@ export const relationOf = signal<string | null>(null);
 /** picking an existing constituent on the canvas to add it again (a new chain position) */
 export const pick = signal<null | { kind: 'daughter' | 'sister'; key: string }>(null);
 /** the right side panel: editing the selection, or the appearance settings */
-export const sideTab = signal<'edit' | 'appearance' | 'nanosyntax'>('edit');
+export const sideTab = signal<'edit' | 'appearance' | 'nanosyntax' | 'agree'>('edit');
 export const nanosyntaxEnabled = signal(false);
+export const agreeEnabled = signal(false);
+export const canvasAgreeSettings = signal<AgreeSettings>(defaultAgreeSettings);
+export const lastAgreeReport = signal<AgreeResult | null>(null);
 export const rightPanelOpen = signal(true);
 /** Code belongs to a selected sheet or node, never a caption or the canvas background. */
 export const codeSelection = signal(false);
@@ -77,6 +82,18 @@ export function toggleNanosyntax() {
       codeSelection.value = false;
     }
     fitRequest.value++;
+  });
+}
+export function toggleAgree() {
+  const enabled = !agreeEnabled.value;
+  batch(() => {
+    agreeEnabled.value = enabled;
+    if (enabled) {
+      rightPanelOpen.value = true;
+      sideTab.value = 'agree';
+    } else if (sideTab.value === 'agree') {
+      sideTab.value = 'appearance';
+    }
   });
 }
 export type Modal = null | 'export' | 'trees' | 'help' | 'shortcuts';
@@ -232,7 +249,11 @@ export interface TreeEntry {
   lexical?: { entryId: string; scope: 'tree' | 'canvas'; owner?: string };
   /** Omitted fields inherit the canvas's nanosyntax settings. */
   nanosyntax?: Partial<NanosyntaxOptions>;
+  /** Omitted fields inherit the canvas's Agree settings. */
+  agree?: Partial<AgreeSettings>;
   derivation?: { group: string; step: number; action: DerivationStep['action']; title: string; detail: string; status: DerivationStep['status']; cycle: number };
+  /** Tracks which source tree this automatic Agree derivation copy came from. */
+  agreeFrom?: { sourceId: string; preset?: string };
 }
 
 export interface DerivationGroup {
@@ -507,6 +528,39 @@ export function setNanosyntaxOptions(scope: 'tree' | 'canvas', patch: Partial<Na
   } else trees.value = trees.value.map((t) => t.id === owner ? { ...t, nanosyntax: { ...t.nanosyntax, ...patch } } : t);
 }
 
+/** A derived Agree copy points back to its source tree so settings stay linked when desired. */
+export function agreeOwner(treeOrId: TreeEntry | string = activeTree.value): TreeEntry {
+  const e = typeof treeOrId === 'string' ? trees.value.find((t) => t.id === treeOrId) ?? activeTree.value : treeOrId;
+  const srcId = e.agreeFrom?.sourceId;
+  return (srcId ? trees.value.find((t) => t.id === srcId) : undefined) ?? e;
+}
+
+export function effectiveAgreeSettings(treeOrId: TreeEntry | string = activeTree.value): AgreeSettings {
+  const own = agreeOwner(treeOrId)?.agree;
+  return normalizeAgreeSettings({ ...canvasAgreeSettings.value, ...(own ?? {}) });
+}
+
+export const agreeSettings = computed<AgreeSettings>(() => effectiveAgreeSettings(activeTree.value));
+
+export function setAgreeOptions(scope: 'tree' | 'canvas', patch: Partial<AgreeSettings> | undefined, owner = agreeOwner().id, replace = false) {
+  if (scope === 'canvas') {
+    canvasAgreeSettings.value = patch ? normalizeAgreeSettings({ ...canvasAgreeSettings.value, ...patch }) : defaultAgreeSettings;
+    return;
+  }
+  trees.value = trees.value.map((t) => {
+    if (t.id !== owner) return t;
+    if (!patch) return { ...t, agree: undefined };
+    const next: Partial<AgreeSettings> = replace ? { ...patch } : { ...t.agree, ...patch };
+    const eff = normalizeAgreeSettings({ ...canvasAgreeSettings.value, ...next });
+    if (patch.phaseHeads !== undefined) next.phaseHeads = eff.phaseHeads;
+    if (patch.locus === 'syntactic' && eff.conjunctionAgree !== (t.agree?.conjunctionAgree ?? canvasAgreeSettings.value.conjunctionAgree)) {
+      next.conjunctionAgree = eff.conjunctionAgree;
+    }
+    if (patch.defaultValue !== undefined) next.defaultValue = eff.defaultValue;
+    return { ...t, agree: Object.keys(next).length ? next : undefined };
+  });
+}
+
 export function setLexicalExpression(id: string, expression: string) {
   const e = trees.value.find((t) => t.id === id);
   if (!e) return;
@@ -678,6 +732,8 @@ export function duplicateTree(id: string, linked: boolean, text?: string) {
   batch(() => {
     if (!linked) sources.value = { ...sources.value, [srcId]: text !== undefined ? own : stripLinksText(own) };
     delete copy.derivation;
+    delete copy.agreeFrom;
+    if (copy.agree) copy.agree = { ...copy.agree };
     if (copy.lexical) copy.lexical = { ...copy.lexical, entryId: 'l' + newId() };
     delete copy.lexicon;
     trees.value = [...trees.value, copy];
@@ -799,7 +855,9 @@ interface TreeSnap {
   lexicon?: LexicalEntry[];
   lexical?: TreeEntry['lexical'];
   nanosyntax?: Partial<NanosyntaxOptions>;
+  agree?: Partial<AgreeSettings>;
   derivation?: TreeEntry['derivation'];
+  agreeFrom?: TreeEntry['agreeFrom'];
 }
 
 export interface Snapshot {
@@ -808,7 +866,7 @@ export interface Snapshot {
   b?: DeepPartial<BuildOptions>;
   st?: Partial<TreeStyle>;
   /** all trees of the canvas, when there are several */
-  w?: { trees: TreeSnap[]; sources: Record<string, string>; active: string; canvas?: { b?: DeepPartial<BuildOptions>; st?: Partial<TreeStyle> }; lexicon?: LexicalEntry[]; groups?: DerivationGroup[]; treeGroups?: TreeGroup[]; nanosyntaxEnabled?: boolean; algorithm?: NSAlgorithm; nanosyntax?: NanosyntaxOptions };
+  w?: { trees: TreeSnap[]; sources: Record<string, string>; active: string; canvas?: { b?: DeepPartial<BuildOptions>; st?: Partial<TreeStyle> }; lexicon?: LexicalEntry[]; groups?: DerivationGroup[]; treeGroups?: TreeGroup[]; nanosyntaxEnabled?: boolean; algorithm?: NSAlgorithm; nanosyntax?: NanosyntaxOptions; agreeEnabled?: boolean; agreeSettings?: Partial<AgreeSettings> };
 }
 
 function diffs(b: BuildOptions, st: TreeStyle): { b?: DeepPartial<BuildOptions>; st?: Partial<TreeStyle> } {
@@ -820,6 +878,8 @@ function diffs(b: BuildOptions, st: TreeStyle): { b?: DeepPartial<BuildOptions>;
   if (st.lineWidth !== defaultStyle.lineWidth) ds.wordLineWidth = st.wordLineWidth;
   if (st.linePattern !== defaultStyle.linePattern) ds.wordLinePattern = st.wordLinePattern;
   if (st.handDrawn !== defaultStyle.handDrawn) ds.wordHandDrawn = st.wordHandDrawn;
+  if (st.arrowColor !== defaultStyle.arrowColor) ds.agreeArrowColor = st.agreeArrowColor;
+  if (st.arrowWidth !== defaultStyle.arrowWidth) ds.agreeArrowWidth = st.agreeArrowWidth;
   if (Object.keys(db).length) out.b = db as DeepPartial<BuildOptions>;
   if (Object.keys(ds).length) out.st = ds;
   return out;
@@ -870,15 +930,18 @@ function upgradeSavedWorkspaces() {
 export function snapshot(full = false): Snapshot {
   const snap: Snapshot = { s: source.value, ...diffs(build.value, style.value) };
   const canvasOwn = diffs(canvasSettings.value.build, canvasSettings.value.style);
-  if (full || trees.value.length > 1 || canvasOwn.b || canvasOwn.st || nanosyntaxEnabled.value || treeGroups.value.length || canvasLexicon.value.length || trees.value.some((e) => e.lexicon?.length || e.lexical || e.nanosyntax) || derivationGroups.value.length || canvasNanosyntaxOptions.value.hideLowerCopies || canvasNanosyntaxOptions.value.algorithm !== 'caha2025') {
+  const agreeDiff = diff(canvasAgreeSettings.value, defaultAgreeSettings);
+  if (full || trees.value.length > 1 || canvasOwn.b || canvasOwn.st || nanosyntaxEnabled.value || agreeEnabled.value || Object.keys(agreeDiff).length > 0 || treeGroups.value.length || canvasLexicon.value.length || trees.value.some((e) => e.lexicon?.length || e.lexical || e.nanosyntax || e.agree || e.agreeFrom) || derivationGroups.value.length || canvasNanosyntaxOptions.value.hideLowerCopies || canvasNanosyntaxOptions.value.algorithm !== 'caha2025') {
     snap.w = {
-      trees: trees.value.map((e) => ({ id: e.id, name: e.name, src: e.srcId, x: e.x, y: e.y, lexicon: e.lexicon, lexical: e.lexical, nanosyntax: e.nanosyntax, derivation: e.derivation, ...(e.id === activeId.value ? diffs(build.value, style.value) : diffs(e.build, e.style)) })),
+      trees: trees.value.map((e) => ({ id: e.id, name: e.name, src: e.srcId, x: e.x, y: e.y, lexicon: e.lexicon, lexical: e.lexical, nanosyntax: e.nanosyntax, agree: e.agree, derivation: e.derivation, agreeFrom: e.agreeFrom, ...(e.id === activeId.value ? diffs(build.value, style.value) : diffs(e.build, e.style)) })),
       sources: { ...sources.value, [activeTree.value.srcId]: source.value },
       active: activeId.value,
       lexicon: canvasLexicon.value,
       groups: derivationGroups.value,
       treeGroups: treeGroups.value,
       nanosyntaxEnabled: nanosyntaxEnabled.value,
+      agreeEnabled: agreeEnabled.value,
+      agreeSettings: Object.keys(agreeDiff).length ? agreeDiff : undefined,
       algorithm: nanosyntaxAlgorithm.value,
       nanosyntax: canvasNanosyntaxOptions.value,
       canvas: diffs(canvasSettings.value.build, canvasSettings.value.style),
@@ -894,6 +957,9 @@ export function restore(snap: Snapshot) {
     codeSelection.value = false;
     treeGroups.value = w?.treeGroups ?? [];
     nanosyntaxEnabled.value = w?.nanosyntaxEnabled ?? !!w?.trees?.some((entry) => entry.lexical || entry.derivation);
+    agreeEnabled.value = w?.agreeEnabled ?? false;
+    canvasAgreeSettings.value = normalizeAgreeSettings(w?.agreeSettings);
+    lastAgreeReport.value = null;
     canvasLexicon.value = Array.isArray(w?.lexicon) ? w.lexicon : [];
     derivationGroups.value = Array.isArray(w?.groups) ? w.groups.map((group) => ({ ...group, name: publishedLabel(group.name), algorithm: (group.algorithm as string) === 'caha2024' ? 'caha2025' : group.algorithm, copyVariants: undefined, hideLowerCopies: undefined })) : [];
     const savedAlgorithm = w?.nanosyntax?.algorithm ?? w?.algorithm ?? 'caha2025';
@@ -909,7 +975,9 @@ export function restore(snap: Snapshot) {
         lexicon: e.lexicon,
         lexical: e.lexical,
         nanosyntax: (e.nanosyntax?.algorithm as string) === 'caha2024' ? { ...e.nanosyntax, algorithm: 'caha2025' } : e.nanosyntax,
+        agree: e.agree,
         derivation: e.derivation ? { ...e.derivation, title: publishedLabel(e.derivation.title) } : undefined,
+        agreeFrom: e.agreeFrom,
         x: e.x ?? 0,
         y: e.y ?? 0,
         build: mergeBuild(defaultBuildOptions, e.b),
@@ -965,10 +1033,22 @@ export function loadExample(ex: Example) {
     focusTreeRequest.value = { id: owner };
     return;
   }
+  if (ex.agree) {
+    const src = formatDoc(ex.src);
+    restore({ s: src, b: ex.build, st: ex.style });
+    agreeEnabled.value = true;
+    if (Object.keys(ex.agree.settings).length > 0) {
+      setAgreeOptions('tree', ex.agree.settings, activeId.value);
+    }
+    sideTab.value = 'agree';
+    rightPanelOpen.value = true;
+    currentName.value = null;
+    return;
+  }
   // laid out like code edited on the canvas
   const src = formatDoc(ex.src);
   restore({ s: src, b: ex.build, st: ex.style });
-  if (sideTab.value === 'nanosyntax') sideTab.value = 'edit';
+  if (sideTab.value === 'nanosyntax' || sideTab.value === 'agree') sideTab.value = 'edit';
   currentName.value = null;
 }
 

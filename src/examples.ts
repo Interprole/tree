@@ -1,3 +1,4 @@
+import type { AgreeSettings } from './core/agree';
 import type { BuildOptions } from './core/build';
 import type { TreeStyle } from './core/style';
 import { nanosyntaxExamples } from './core/nanosyntaxExamples';
@@ -13,6 +14,7 @@ export interface Example {
   build?: DeepPartial<BuildOptions>;
   style?: Partial<TreeStyle>;
   nanosyntax?: NanosyntaxExample;
+  agree?: { settings: Partial<AgreeSettings> };
 }
 
 export const examples: Example[] = [
@@ -107,5 +109,71 @@ export const examples: Example[] = [
    [S' [DP Mary $mary : e$]
        [VP [V likes $lambda y. lambda x. like(x, y)$] #q$x : e$]]]`,
     build: { chains: 'traces', semantics: { show: true, compute: true, types: false, rules: true } },
+  },
+  {
+    id: 'agree-english',
+    title: 'Agree: English T–DP & Case reflex (Chomsky 2001)',
+    note: 'Open the Agree tab and click Run Agree to create a derived copy with Agree arrows, valued φ, NOM Case, and checked strike-through.',
+    src: `% Standard Downward Agree: T probes [uφ: _] and values DP's [uCase: _] as NOM
+[TP [T#t{uφ: _, EPP} will]
+    [vP [DP#subj{iφ: 3PL, uCase: _} the students]
+        [v' [v sleep]]]]`,
+    agree: {
+      settings: {
+        direction: 'downward',
+        interpretabilityLink: 'biconditional',
+        caseAssignment: 'agree-reflex',
+        activityCondition: 'active-only',
+        caseDiscrimination: 'none',
+        failureOutcome: 'crash',
+      },
+    },
+  },
+  {
+    id: 'agree-icelandic',
+    title: 'Agree: Icelandic Dative Intervention (default Agree)',
+    note: 'Uses the default parameters (unmarked Case Discrimination + Defective Intervention → default 3SG with a crossed-out failed arrow). Switch failure outcome to Crash or intervention to Skip to compare.',
+    src: `% Quirky dative experiencer intervenes between T and nominative object
+[TP [T#t{uφ: _} virðast]
+    [vP [DP#dat{iφ: 3SG, Case: DAT} mér]
+        [v' [v seem]
+            [DP#nom{iφ: 3PL, uCase: _} hestarnir]]]]`,
+    agree: { settings: {} },
+  },
+  {
+    id: 'agree-pcc',
+    title: 'Agree: PCC & Multiple Agree (Nevins 2011)',
+    note: 'Compare Hybrid φ (Nevins 2011: *PCC on 3 > 1) vs. Full binary (also *NCC on SG > PL) vs. Interaction & Satisfaction (Deal 2024) vs. Feature Gluttony (Coon & Keine 2021).',
+    src: `% Ditransitive *3 > 1 PCC configuration under Multiple Agree
+[vP [v#v{uφ: _} gave]
+    [DP#io{iφ: 3SG, Case: DAT} him]
+    [DP#do{iφ: 1SG, uCase: _} me]]`,
+    agree: {
+      settings: {
+        direction: 'downward',
+        featureGeometry: 'hybrid-nevins2011',
+        probeModel: 'multiple',
+        multipleConstraints: 'contiguous-matched',
+        caseDiscrimination: 'none',
+        intervention: 'relativized',
+      },
+    },
+  },
+  {
+    id: 'agree-conjunction',
+    title: 'Agree: Conjunction &P (Marušič et al. 2015)',
+    note: 'Preverbal Slovenian-style mixed-gender &P: compare No-Peeking (PL.M), HCA (PL.F → cows), and CCA (PL.N → calves).',
+    src: `% Preverbal mixed-gender &P: [krave in teleta] moved to Spec,TP above T
+[TP [&P#subj [DP#c1{iφ: 3PL.F} krave] [&' [& in] [DP#c2{iφ: 3PL.N} teleta]]]
+    [T' [T#t{uφ: _} stala]
+        [vP #subj [V stood]]]]`,
+    agree: {
+      settings: {
+        locus: 'two-step',
+        probeGranularity: 'split',
+        conjunctionAgree: 'closest',
+        conjunctionConsistency: true,
+      },
+    },
   },
 ];

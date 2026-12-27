@@ -64,11 +64,11 @@ export function CustomizePanel() {
         <Pattern value={n.edgeLine??(n.kind==='leaf'?s.wordLinePattern:s.linePattern)} onChange={v=>A.setOption(n,'edgeline',v)}/>
         <NumField label="Extra length" value={n.edgeLen} placeholder={String(n.kind==='leaf'?s.wordLineLength:s.lineLength)} onCommit={v=>A.setOption(n,'len',v)}/>
       </Section>}
-      {arrow&&<Section title="Arrow">
+      {arrow&&<Section title={arrow.agree?'Agreement arrow':'Arrow'}>
         <ColorPicker value={arrow.color} onPick={c=>A.updateArrow(arrow,{color:c??undefined})}/>
-        <NumField label="Line width" value={arrow.width} placeholder={String(s.arrowWidth)} min={0} step={.1} onCommit={v=>A.updateArrow(arrow,{width:v===null?undefined:+v})}/>
-        <Pattern value={arrow.lineOwn||arrow.line!=='solid'?arrow.line:s.arrowPattern} onChange={line=>A.updateArrow(arrow,{line,lineOwn:true})}/>
-        <label class="insp-field"><span>Arrowheads</span><select aria-label="Arrowheads" value={arrow.head} onChange={e=>A.updateArrow(arrow,{head:e.currentTarget.value as typeof arrow.head})}><option value="end">At target →</option><option value="start">At source ←</option><option value="both">Both ↔</option><option value="none">None</option></select></label>
+        <NumField label="Line width" value={arrow.width} placeholder={String(arrow.agree?s.agreeArrowWidth:s.arrowWidth)} min={0} step={.1} onCommit={v=>A.updateArrow(arrow,{width:v===null?undefined:+v})}/>
+        <Pattern value={arrow.lineOwn||arrow.line!=='solid'?arrow.line:(arrow.agree?s.agreeArrowPattern:s.arrowPattern)} onChange={line=>A.updateArrow(arrow,{line,lineOwn:true})}/>
+        <label class="insp-field"><span>Arrowheads</span><select aria-label="Arrowheads" value={arrow.agree&&!arrow.headOwn?s.agreeArrowHead:arrow.head} onChange={e=>A.updateArrow(arrow,{head:e.currentTarget.value as typeof arrow.head,headOwn:true})}><option value="end">At target →</option><option value="start">At source ←</option><option value="both">Both ↔</option><option value="none">None</option></select></label>
       </Section>}
 
     </div>}

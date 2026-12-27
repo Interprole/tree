@@ -1,7 +1,7 @@
 import { signal } from '@preact/signals';
 import type { AArrow, ALabel, ALeaf, ANode, ARef, PosMods } from './core/ast';
 import { buildTree, POS_NOTE } from './core/build';
-import { parse, walkAst } from './core/parser';
+import { parse, splitTopLevel, walkAst } from './core/parser';
 import * as E from './core/edits';
 import type { Edit } from './core/edits';
 import { diffChange, formatDoc, tidyEdit } from './core/format';
@@ -814,7 +814,7 @@ function nodeSrc(n: DNode): ANode | null {
 
 export function setFeatures(n: DNode | null, text: string) {
   const inst = thisCopy(n, false);
-  if (inst) return setPos(inst, { features: text.split(',').map((x) => x.trim()).filter(Boolean) });
+  if (inst) return setPos(inst, { features: splitTopLevel(text, ',').map((x) => x.trim()).filter(Boolean) });
   void allCopies(n, 'features');
   if (!guard(n)) return;
   const s = nodeSrc(n);

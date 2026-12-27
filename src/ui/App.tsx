@@ -19,9 +19,10 @@ import { ExportDialog } from './ExportDialog';
 import { IAuto, IBack, IBook, IChevron, IHelp, IDownload, IEdit, IFormat, IKeyboard, ILink, IMoon, IMore, IPlus, IRedo, ISave, ISliders, ISun, IUndo, IClose } from './icons';
 import { Inspector } from './Inspector';
 import { NanosyntaxPanel } from './NanosyntaxPanel';
+import { AgreePanel } from './AgreePanel';
 import { loadCanvasExample } from '../nanosyntax';
 import { TreeAssignmentDialogs } from './TreeAssignmentDialogs';
-import { codeSelection, focusTreeRequest, nanosyntaxEnabled, rightPanelOpen, toggleNanosyntax, treeTargetPick, visibleTrees } from '../state';
+import { agreeEnabled, codeSelection, focusTreeRequest, nanosyntaxEnabled, rightPanelOpen, toggleAgree, toggleNanosyntax, treeTargetPick, visibleTrees } from '../state';
 import { autoSaveFile, canWriteFiles, ensureFolderAccess, fileHandle, fileName, loadFile, openFromDisk, saveToDisk, unsaved } from '../files';
 import { CustomizePanel } from './CustomizePanel';
 
@@ -590,6 +591,7 @@ export function App() {
           </button>
         )}
         <button class={`btn ghost nanosyntax-toggle ${nanosyntaxEnabled.value ? 'active' : ''}`} title="Show or hide nanosyntax" data-testid="nanosyntax-toggle" aria-pressed={nanosyntaxEnabled.value} onClick={toggleNanosyntax}>Nanosyntax</button>
+        <button class={`btn ghost agree-toggle ${agreeEnabled.value ? 'active' : ''}`} title="Show or hide Agree theory & derivation panel" data-testid="agree-toggle" aria-pressed={agreeEnabled.value} onClick={toggleAgree}>Agree</button>
         <div class="mode-switch hide-xs" title="Labelling">
           <Seg value={b.mode} onChange={(v) => applyBuild({ mode: v })} options={[
             { v: 'manual', label: t('modeManual'), title: t('modeManualHint') },
@@ -675,6 +677,7 @@ export function App() {
               <ISliders size={15} /> {t('settings')}
             </button>
             {nanosyntaxEnabled.value && <button role="tab" aria-selected={sideTab.value === 'nanosyntax'} class={sideTab.value === 'nanosyntax' ? 'on' : ''} onClick={() => sideTab.value = 'nanosyntax'} data-testid="side-nanosyntax">Nanosyntax</button>}
+            {agreeEnabled.value && <button role="tab" aria-selected={sideTab.value === 'agree'} class={sideTab.value === 'agree' ? 'on' : ''} onClick={() => sideTab.value = 'agree'} data-testid="side-agree">Agree</button>}
             <button
               class="icon-btn small side-close"
               title="Close"
@@ -686,7 +689,7 @@ export function App() {
               <IClose size={14} />
             </button>
           </div>
-          <div class="side-body">{sideTab.value === 'edit' ? <Inspector /> : sideTab.value === 'appearance' ? <CustomizePanel /> : <NanosyntaxPanel />}</div>
+          <div class="side-body">{sideTab.value === 'edit' ? <Inspector /> : sideTab.value === 'appearance' ? <CustomizePanel /> : sideTab.value === 'agree' ? <AgreePanel /> : <NanosyntaxPanel />}</div>
         </aside>
       </main>
 

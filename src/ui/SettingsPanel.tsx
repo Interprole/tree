@@ -355,7 +355,51 @@ export function SettingsPanel({hideScope=false}:{hideScope?:boolean}) {
       <Section title="Arrows">
           <ColorField label={t('arrowColor')} value={s.arrowColor} reset={rs('arrowColor')} onChange={(v) => setStyle({ arrowColor: v })} />
         <Slider label="Arrow width" value={s.arrowWidth} min={0} max={5} step={.1} unit="px" reset={rs('arrowWidth')} onInput={v=>setStyle({arrowWidth:v})}/>
-        <Seg label="Arrow pattern" value={s.arrowPattern} onChange={v=>setStyle({arrowPattern:v})} options={[{v:'solid',label:'Solid'},{v:'dashed',label:'Dashed'},{v:'dotted',label:'Dotted'}]}/>
+        <Seg label="Arrow pattern" value={s.arrowPattern} reset={rs('arrowPattern')} onChange={v=>setStyle({arrowPattern:v})} options={[{v:'solid',label:'Solid'},{v:'dashed',label:'Dashed'},{v:'dotted',label:'Dotted'}]}/>
+      </Section>
+      <Section title="Agreement arrows">
+        <ColorField label="Colour" value={s.agreeArrowColor} reset={rs('agreeArrowColor')} onChange={(v) => setStyle({ agreeArrowColor: v })} />
+        <Slider label="Width" value={s.agreeArrowWidth} min={0} max={5} step={.1} unit="px" reset={rs('agreeArrowWidth')} onInput={v => setStyle({ agreeArrowWidth: v })} />
+        <Seg label="Pattern" value={s.agreeArrowPattern} reset={rs('agreeArrowPattern')} onChange={v => setStyle({ agreeArrowPattern: v })} options={[{v:'solid',label:'Solid'},{v:'dashed',label:'Dashed'},{v:'dotted',label:'Dotted'}]} />
+        <label class="field select">
+          <span class="lbl">Arrowheads <ResetBtn reset={rs('agreeArrowHead')} /></span>
+          <select aria-label="Agreement arrowheads" value={s.agreeArrowHead} onChange={(e) => setStyle({ agreeArrowHead: e.currentTarget.value as TreeStyle['agreeArrowHead'] })}>
+            <option value="end">At target →</option>
+            <option value="start">At source ←</option>
+            <option value="both">Both ↔</option>
+            <option value="none">None —</option>
+          </select>
+        </label>
+        <Toggle label="Show default label" checked={s.agreeShowLabel} reset={rs('agreeShowLabel')} onChange={(v) => setStyle({ agreeShowLabel: v })} />
+        {s.agreeShowLabel && (
+          <>
+            <label class="field">
+              <span class="lbl">Default label <ResetBtn reset={rs('agreeDefaultLabel')} /></span>
+              <input
+                type="text"
+                aria-label="Default agreement arrow label"
+                value={s.agreeDefaultLabel}
+                placeholder="Agree"
+                onInput={(e) => setStyle({ agreeDefaultLabel: (e.currentTarget as HTMLInputElement).value })}
+                onKeyDown={(e) => e.stopPropagation()}
+              />
+            </label>
+            <label class="field select">
+              <span class="lbl">Label side <ResetBtn reset={rs('agreeLabelSide')} /></span>
+              <select aria-label="Agreement label side" value={s.agreeLabelSide} onChange={(e) => setStyle({ agreeLabelSide: e.currentTarget.value as TreeStyle['agreeLabelSide'] })}>
+                <option value="auto">Auto (free space)</option>
+                <option value="outer">Outer side</option>
+                <option value="inner">Inner side</option>
+                <option value="above">Above</option>
+                <option value="below">Below</option>
+                <option value="left">Left</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+          </>
+        )}
+        <ColorField label="Failed arrow colour" value={s.agreeFailColor} reset={rs('agreeFailColor')} onChange={(v) => setStyle({ agreeFailColor: v })} />
+        <Seg label="Failed mark" value={s.agreeFailMark} reset={rs('agreeFailMark')} onChange={v => setStyle({ agreeFailMark: v })} options={[{v:'cross',label:'× Cross'},{v:'slash',label:'/ Slash'},{v:'double-slash',label:'// Double'}]} />
       </Section>
       <Section title="Values of their own">
         <Seg

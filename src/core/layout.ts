@@ -1,6 +1,7 @@
 import { runsWidth } from './measure';
 import type { FontSpec, Measure } from './measure';
 import type { LabelSide } from './ast';
+import { FEATURE_SLOT_EM } from './features';
 import type { DNode, DTree } from './model';
 import { plain } from './richtext';
 import type { Runs } from './richtext';
@@ -215,7 +216,15 @@ export function measureBlock(n: DNode, style: TreeStyle, measure: Measure): Bloc
   let featureW = 0;
   let featureH = 0;
   if (n.features?.length) {
-    for (const f of n.features) featureW = Math.max(featureW, runsWidth(f, { font: style.font, size: m.featureFs }, measure));
+    n.features.forEach((f, i) => {
+      const spec = n.featureSpecs?.[i];
+      const fw = spec?.slot
+        ? runsWidth(spec.runs, { font: style.font, size: m.featureFs }, measure)
+          + m.featureFs * FEATURE_SLOT_EM
+          + (spec.afterRuns?.length ? runsWidth(spec.afterRuns, { font: style.font, size: m.featureFs }, measure) : 0)
+        : runsWidth(spec ? spec.runs : f, { font: style.font, size: m.featureFs }, measure);
+      featureW = Math.max(featureW, fw);
+    });
     featureW += m.featureFs * 0.9; // brackets
     featureH = n.features.length * m.featureLineH + m.featureFs * 0.35;
   }
