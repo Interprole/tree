@@ -4,8 +4,9 @@ import { useEffect, useRef } from 'preact/hooks';
 import * as A from '../actions';
 import * as M from '../movement';
 import type * as E from '../core/edits';
+import { parseCaseAssignment, parseDynamicInteraction } from '../core/agree';
 import { formatFeature, parseFeature } from '../core/features';
-import type { FeatureDraft, FeatureValuation } from '../core/features';
+import type { DFeature, FeatureDraft } from '../core/features';
 import type { DArrow, DNode } from '../core/model';
 import { hasOnlyExponent } from '../core/arrows';
 import { plain } from '../core/richtext';
@@ -256,13 +257,53 @@ function Tool({ title, icon, text, onClick, disabled, active, danger }: { title:
   );
 }
 
-function defaultSatToken(sat: string): string {
-  switch (sat) {
-    case 'speaker': return 'SPKR';
-    case 'plural': return 'PL';
-    case 'insatiable': return 'INSATIABLE';
-    default: return 'PART';
+function getInterpPrefix(attr: string): 'i' | 'u' | null {
+  const t = attr.trim();
+  if (/^i([A-ZφΦ]|case|pers|num|gen|phi|wh|neg|foc|class)/i.test(t)) return 'i';
+  if (/^u([A-ZφΦ]|case|pers|num|gen|phi|wh|neg|foc|class)/i.test(t)) return 'u';
+  return null;
+}
+
+function setInterpPrefix(attr: string, mode: 'i' | 'u'): string {
+  const t = attr.trim();
+  if (!t) return mode === 'u' ? 'uφ' : 'iφ';
+  if (getInterpPrefix(t)) return mode + t.slice(1);
+  return mode + t;
+}
+
+function nextArticulatedSeg(attr: string, op: '∧' | '∨'): string {
+  const upper = attr.toUpperCase();
+  const candidates = op === '∧' ? ['PART', 'SPKR', 'ADDR', 'PL', 'F'] : ['PL', 'PART', 'SPKR', 'ADDR', 'F'];
+  for (const c of candidates) {
+    if (!upper.includes(c)) return c;
   }
+  return 'F';
+}
+
+function isFeatureGloballyDynamic(feat: DFeature, activeDyn: string[]): boolean {
+  if (activeDyn.length === 0 || feat.valuation === 'unvalued') return false;
+  if (feat.notation === 'sign' && feat.value === '-') return false;
+  const rawAttr = feat.attr.trim();
+  const lowAttr = rawAttr.toLowerCase();
+  const na = getInterpPrefix(rawAttr) ? lowAttr.slice(1) : lowAttr;
+  const val = (feat.value ?? '').trim();
+  const isPhiOrPers = na === 'φ' || na === 'phi' || na === 'pers' || na === 'person';
+  const isPhiOrNum = na === 'φ' || na === 'phi' || na === 'num' || na === 'number';
+  for (const tok of activeDyn) {
+    if (tok === 'part') {
+      if (na === 'part' || na === 'participant') return true;
+      if (isPhiOrPers && /\b[12](sg|pl|du)?\b|1|2/i.test(val)) return true;
+    } else if (tok === 'spkr') {
+      if (na === 'spkr' || na === 'speaker' || na === 'auth' || na === 'author') return true;
+      if (isPhiOrPers && /\b1(sg|pl|du)?\b|1/i.test(val)) return true;
+    } else if (tok === 'pl') {
+      if (na === 'pl' || na === 'plural') return true;
+      if (isPhiOrNum && /pl/i.test(val)) return true;
+    } else if (na === tok || lowAttr === tok) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Interactive list for marking each feature on a node as plain, unvalued (___), or valued,
@@ -271,6 +312,7 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
   const parsed = rawFeatures.map(parseFeature);
   const showAgree = agreeEnabled.value;
   const agree = agreeSettings.value;
+  const isDissociated = agree.interpretabilityLink === 'dissociated';
   const commitDrafts = (next: FeatureDraft[]) => {
     const serialized = next.map(formatFeature).filter(Boolean).join(', ');
     onCommit(serialized);
@@ -284,7 +326,10 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
       notation: f.notation,
       intSpec: f.intSpec,
       satSpec: f.satSpec,
+      deactSpec: f.deactSpec,
+      resSpec: f.resSpec,
       horizon: f.horizon,
+      dynamicUp: f.dynamicUp,
     }));
   const updateAt = (index: number, patch: Partial<FeatureDraft>) => {
     const next = toDrafts();
@@ -296,6 +341,8 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
       merged.notation = 'colon';
       merged.intSpec = undefined;
       merged.satSpec = undefined;
+      merged.deactSpec = undefined;
+      merged.resSpec = undefined;
     } else if (patch.valuation === 'unvalued') {
       merged.value = undefined;
       if (merged.notation !== 'box') merged.notation = 'colon';
@@ -304,6 +351,17 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
       merged.notation = 'plain';
       merged.intSpec = undefined;
       merged.satSpec = undefined;
+      merged.deactSpec = undefined;
+      merged.resSpec = undefined;
+    }
+    // Under Chomsky biconditional (val ⇔ int), keep u/i prefix locked to valuation
+    if (showAgree && !isDissociated && agree.valuationMechanism !== 'form-copy' && patch.valuation) {
+      if (patch.valuation === 'unvalued') {
+        merged.attr = setInterpPrefix(merged.attr, 'u');
+      } else if (patch.valuation === 'valued' && merged.notation !== 'sign') {
+        if (/^ucase$/i.test(merged.attr)) merged.attr = 'Case';
+        else if (getInterpPrefix(merged.attr) === 'u') merged.attr = setInterpPrefix(merged.attr, 'i');
+      }
     }
     if (patch.value !== undefined && merged.notation === 'sign' && patch.value !== '+' && patch.value !== '-') {
       merged.notation = 'colon';
@@ -315,19 +373,20 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
     const next = toDrafts().filter((_, i) => i !== index);
     commitDrafts(next);
   };
-  const addFeature = (valuation: FeatureValuation) => {
+  const addFeature = () => {
     const next = toDrafts();
-    if (valuation === 'unvalued') next.push({ attr: 'uφ', valuation: 'unvalued', notation: 'colon' });
-    else if (valuation === 'valued') next.push({ attr: 'φ', valuation: 'valued', value: '3SG', notation: 'colon' });
-    else next.push({ attr: 'EPP', valuation: 'unspecified', notation: 'plain' });
+    next.push({
+      attr: 'uφ',
+      valuation: 'unvalued',
+      notation: 'colon',
+      ...(showAgree && agree.probeModel === 'interaction-satisfaction' ? { intSpec: 'φ' } : {}),
+    });
     commitDrafts(next);
   };
   const upsertChip = (chip: FeatureDraft) => {
     const next = toDrafts();
     const formatted = formatFeature(chip);
-    // Avoid exact duplicates
     if (next.some((f) => formatFeature(f) === formatted)) return;
-    // Flip polarity in place if opposite +/- sign of the same attribute already exists
     if (chip.notation === 'sign' && (chip.value === '+' || chip.value === '-')) {
       const idx = next.findIndex((f) => f.notation === 'sign' && f.attr.toLowerCase() === chip.attr.toLowerCase());
       if (idx >= 0) {
@@ -336,7 +395,6 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
         return;
       }
     }
-    // Replace existing Case feature when clicking a different Case chip
     const isCase = /^(u|i)?case$/i.test(chip.attr);
     if (isCase) {
       const idx = next.findIndex((f) => /^(u|i)?case$/i.test(f.attr));
@@ -346,7 +404,6 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
         return;
       }
     }
-    // Replace existing valued iφ bundle when clicking another iφ chip
     if (chip.attr === 'iφ' && chip.valuation === 'valued') {
       const idx = next.findIndex((f) => f.attr === 'iφ' && f.valuation === 'valued');
       if (idx >= 0) {
@@ -359,25 +416,23 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
     commitDrafts(next);
   };
 
-  const probeChips: { label: string; title: string; draft: FeatureDraft }[] = [];
-  if (agree.probeGranularity === 'split') {
+  // Consistent Agree helpers independent of feature ontology
+  const probeChips: { label: string; title: string; draft: FeatureDraft }[] = [
+    agree.probeModel === 'interaction-satisfaction'
+      ? { label: '+ uφ: _ [INT:φ]', title: 'Add insatiable I&S probe (uφ: _ INT:φ)', draft: { attr: 'uφ', valuation: 'unvalued', notation: 'colon', intSpec: 'φ' } }
+      : { label: '+ uφ: _', title: 'Add unvalued φ-probe', draft: { attr: 'uφ', valuation: 'unvalued', notation: 'colon' } },
+    { label: '+ uPers: _', title: 'Add unvalued Person probe', draft: { attr: 'uPers', valuation: 'unvalued', notation: 'colon' } },
+    { label: '+ uNum: _', title: 'Add unvalued Number probe', draft: { attr: 'uNum', valuation: 'unvalued', notation: 'colon' } },
+    { label: '+ uGen: _', title: 'Add unvalued Gender probe', draft: { attr: 'uGen', valuation: 'unvalued', notation: 'colon' } },
+  ];
+  if (agree.probeModel === 'articulated') {
     probeChips.push(
-      { label: '+ uPers: _', title: 'Add split unvalued Person probe', draft: { attr: 'uPers', valuation: 'unvalued', notation: 'colon' } },
-      { label: '+ uNum: _', title: 'Add split unvalued Number probe', draft: { attr: 'uNum', valuation: 'unvalued', notation: 'colon' } },
-      { label: '+ uGen: _', title: 'Add split unvalued Gender probe', draft: { attr: 'uGen', valuation: 'unvalued', notation: 'colon' } },
+      { label: '+ uφ∧PART: _', title: 'Add conjunctive articulated probe (Hammerly 2024)', draft: { attr: 'uφ∧PART', valuation: 'unvalued', notation: 'colon' } },
+      { label: '+ uPART∨PL: _', title: 'Add disjunctive articulated probe (Hammerly 2024)', draft: { attr: 'uPART∨PL', valuation: 'unvalued', notation: 'colon' } },
     );
-  } else if (agree.probeModel === 'interaction-satisfaction') {
-    const sat = defaultSatToken(agree.defaultSatisfaction);
-    probeChips.push({
-      label: `+ uφ: _ [INT/SAT]`,
-      title: `Add Interaction & Satisfaction probe (uφ: _ INT:φ SAT:${sat})`,
-      draft: { attr: 'uφ', valuation: 'unvalued', notation: 'colon', intSpec: 'φ', satSpec: sat },
-    });
-  } else {
-    probeChips.push({ label: '+ uφ: _', title: 'Add unvalued φ-probe', draft: { attr: 'uφ', valuation: 'unvalued', notation: 'colon' } });
   }
-  if (agree.interpretabilityLink === 'dissociated' || agree.valuationMechanism === 'sharing') {
-    probeChips.push({ label: '+ iF: _', title: 'Add interpretable unvalued probe (Pesetsky & Torrego 2007)', draft: { attr: 'iT', valuation: 'unvalued', notation: 'colon' } });
+  if (isDissociated || agree.valuationMechanism === 'sharing') {
+    probeChips.push({ label: '+ iT: _', title: 'Add interpretable unvalued probe (Pesetsky & Torrego 2007)', draft: { attr: 'iT', valuation: 'unvalued', notation: 'colon' } });
   }
   if (agree.locality === 'horizons') {
     probeChips.push({
@@ -393,50 +448,42 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
     );
   }
 
-  const goalChips: { label: string; title: string; draft: FeatureDraft }[] = [];
-  if (agree.featureGeometry === 'privative-geometry') {
-    if (agree.thirdPersonRep === 'phi-node') {
-      goalChips.push({ label: '+ [φ]', title: 'Add bare [φ] node (3rd person)', draft: { attr: 'φ', valuation: 'unspecified', notation: 'plain' } });
-    }
+  const goalChips: { label: string; title: string; draft: FeatureDraft }[] = [
+    { label: '+ iφ: 1SG', title: 'Add bundled 1SG value', draft: { attr: 'iφ', valuation: 'valued', value: '1SG', notation: 'colon' } },
+    { label: '+ iφ: 2SG', title: 'Add bundled 2SG value', draft: { attr: 'iφ', valuation: 'valued', value: '2SG', notation: 'colon' } },
+    { label: '+ iφ: 3SG', title: 'Add bundled 3SG value', draft: { attr: 'iφ', valuation: 'valued', value: '3SG', notation: 'colon' } },
+    { label: '+ iφ: 3PL', title: 'Add bundled 3PL value', draft: { attr: 'iφ', valuation: 'valued', value: '3PL', notation: 'colon' } },
+    { label: '+ [φ]', title: 'Add bare privative [φ] node (3rd person)', draft: { attr: 'φ', valuation: 'unspecified', notation: 'plain' } },
+    { label: '+ [PART]', title: 'Add privative [PART] (participant)', draft: { attr: 'PART', valuation: 'unspecified', notation: 'plain' } },
+    { label: '+ [SPKR]', title: 'Add privative [SPKR] (1st person)', draft: { attr: 'SPKR', valuation: 'unspecified', notation: 'plain' } },
+    { label: '+ [ADDR]', title: 'Add privative [ADDR] (2nd person)', draft: { attr: 'ADDR', valuation: 'unspecified', notation: 'plain' } },
+    { label: '+ [PL]', title: 'Add privative [PL] (plural)', draft: { attr: 'PL', valuation: 'unspecified', notation: 'plain' } },
+    { label: '+ +PART', title: 'Add binary [+PART] (1st/2nd person)', draft: { attr: 'PART', valuation: 'valued', value: '+', notation: 'sign' } },
+    { label: '+ -PART', title: 'Add binary [-PART] (3rd person)', draft: { attr: 'PART', valuation: 'valued', value: '-', notation: 'sign' } },
+    { label: '+ +AUTH', title: 'Add binary [+AUTH] (1st person)', draft: { attr: 'AUTH', valuation: 'valued', value: '+', notation: 'sign' } },
+    { label: '+ -AUTH', title: 'Add binary [-AUTH] (2nd/3rd person)', draft: { attr: 'AUTH', valuation: 'valued', value: '-', notation: 'sign' } },
+    { label: '+ +PL', title: 'Add binary [+PL] (plural)', draft: { attr: 'PL', valuation: 'valued', value: '+', notation: 'sign' } },
+    { label: '+ -PL', title: 'Add binary [-PL] (singular)', draft: { attr: 'PL', valuation: 'valued', value: '-', notation: 'sign' } },
+  ];
+  if (isDissociated) {
+    goalChips.push({ label: '+ uT: PST', title: 'Add uninterpretable valued feature (Pesetsky & Torrego 2007)', draft: { attr: 'uT', valuation: 'valued', value: 'PST', notation: 'colon' } });
+  }
+  const showDynamicUp = showAgree && agree.probeModel === 'interaction-satisfaction';
+  const activeDyn = showDynamicUp ? parseDynamicInteraction(agree.dynamicInteraction) : [];
+  if (showDynamicUp) {
     goalChips.push(
-      { label: '+ [PART]', title: 'Add privative [PART] (participant)', draft: { attr: 'PART', valuation: 'unspecified', notation: 'plain' } },
-      { label: '+ [SPKR]', title: 'Add privative [SPKR] (1st person)', draft: { attr: 'SPKR', valuation: 'unspecified', notation: 'plain' } },
-      { label: '+ [PL]', title: 'Add privative [PL] (plural)', draft: { attr: 'PL', valuation: 'unspecified', notation: 'plain' } },
-      { label: '+ iφ: 1SG', title: 'Add bundled 1SG value', draft: { attr: 'iφ', valuation: 'valued', value: '1SG', notation: 'colon' } },
-      { label: '+ iφ: 3PL', title: 'Add bundled 3PL value', draft: { attr: 'iφ', valuation: 'valued', value: '3PL', notation: 'colon' } },
-    );
-  } else if (agree.featureGeometry === 'binary') {
-    goalChips.push(
-      { label: '+ +PART', title: 'Add binary [+PART] (1st/2nd person)', draft: { attr: 'PART', valuation: 'valued', value: '+', notation: 'sign' } },
-      { label: '+ -PART', title: 'Add binary [-PART] (3rd person)', draft: { attr: 'PART', valuation: 'valued', value: '-', notation: 'sign' } },
-      { label: '+ +AUTH', title: 'Add binary [+AUTH] (1st person)', draft: { attr: 'AUTH', valuation: 'valued', value: '+', notation: 'sign' } },
-      { label: '+ -AUTH', title: 'Add binary [-AUTH] (2nd/3rd person)', draft: { attr: 'AUTH', valuation: 'valued', value: '-', notation: 'sign' } },
-      { label: '+ +PL', title: 'Add binary [+PL] (plural)', draft: { attr: 'PL', valuation: 'valued', value: '+', notation: 'sign' } },
-      { label: '+ -PL', title: 'Add binary [-PL] (singular)', draft: { attr: 'PL', valuation: 'valued', value: '-', notation: 'sign' } },
-    );
-  } else if (agree.featureGeometry === 'hybrid-nevins2011') {
-    goalChips.push(
-      { label: '+ +PART', title: 'Add binary [+PART] (1st/2nd person)', draft: { attr: 'PART', valuation: 'valued', value: '+', notation: 'sign' } },
-      { label: '+ -PART', title: 'Add binary [-PART] (3rd person)', draft: { attr: 'PART', valuation: 'valued', value: '-', notation: 'sign' } },
-      { label: '+ +AUTH', title: 'Add binary [+AUTH] (1st person)', draft: { attr: 'AUTH', valuation: 'valued', value: '+', notation: 'sign' } },
-      { label: '+ -AUTH', title: 'Add binary [-AUTH] (2nd/3rd person)', draft: { attr: 'AUTH', valuation: 'valued', value: '-', notation: 'sign' } },
-      { label: '+ PL', title: 'Add privative [PL] (SG is absent in Nevins 2011)', draft: { attr: 'PL', valuation: 'unspecified', notation: 'plain' } },
-    );
-  } else {
-    goalChips.push(
-      { label: '+ iφ: 1SG', title: 'Add flat 1SG feature', draft: { attr: 'iφ', valuation: 'valued', value: '1SG', notation: 'colon' } },
-      { label: '+ iφ: 2SG', title: 'Add flat 2SG feature', draft: { attr: 'iφ', valuation: 'valued', value: '2SG', notation: 'colon' } },
-      { label: '+ iφ: 3SG', title: 'Add flat 3SG feature', draft: { attr: 'iφ', valuation: 'valued', value: '3SG', notation: 'colon' } },
-      { label: '+ iφ: 3PL', title: 'Add flat 3PL feature', draft: { attr: 'iφ', valuation: 'valued', value: '3PL', notation: 'colon' } },
+      { label: '+ PART↑', title: 'Add target-side dynamic [PART]↑ (Deal 2025)', draft: { attr: 'PART', valuation: 'unspecified', notation: 'plain', dynamicUp: true } },
+      { label: '+ SPKR↑', title: 'Add target-side dynamic [SPKR]↑ (Deal 2025)', draft: { attr: 'SPKR', valuation: 'unspecified', notation: 'plain', dynamicUp: true } },
+      { label: '+ PL↑', title: 'Add target-side dynamic [PL]↑ (Deal 2025)', draft: { attr: 'PL', valuation: 'unspecified', notation: 'plain', dynamicUp: true } },
     );
   }
-  if (agree.interpretabilityLink === 'dissociated') {
-    goalChips.push({ label: '+ uF: val', title: 'Add uninterpretable valued feature (dissociated mode)', draft: { attr: 'uT', valuation: 'valued', value: 'PST', notation: 'colon' } });
+  if (agree.defectiveGoals === 'incorporate') {
+    goalChips.push({ label: '+ CL', title: 'Mark defective goal / clitic for incorporation (Roberts 2010)', draft: { attr: 'CL', valuation: 'unspecified', notation: 'plain' } });
   }
 
   const showCaseChips =
     agree.caseDiscrimination !== 'none' ||
-    agree.caseAssignment === 'agree-reflex' ||
+    parseCaseAssignment(agree.caseAssignment).length > 0 ||
     agree.activityCondition === 'active-only' ||
     agree.personLicensing === 'case-filter';
 
@@ -446,8 +493,17 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
         <div class="feat-list">
           {parsed.map((feat, i) => {
             const isSign = feat.notation === 'sign' && (feat.value === '+' || feat.value === '-');
+            const interp = getInterpPrefix(feat.attr);
+            const showInterpToggle = showAgree && isDissociated && agree.valuationMechanism !== 'form-copy' && !isSign;
             const showIS = feat.valuation === 'unvalued' && (agree.probeModel === 'interaction-satisfaction' || !!feat.intSpec || !!feat.satSpec);
+            const showArt = feat.valuation === 'unvalued' && agree.probeModel === 'articulated';
+            const showDeact = feat.valuation === 'unvalued' && (agree.probeModel === 'articulated' || !!feat.deactSpec);
+            const showRes = feat.valuation === 'unvalued' && ((agree.probeModel !== 'single' && !agree.featureGluttony) || !!feat.resSpec);
             const showHorizon = feat.valuation === 'unvalued' && (agree.locality === 'horizons' || !!feat.horizon);
+            const satDisplay =
+              feat.satSpec && feat.satSpec.toUpperCase() !== 'INSATIABLE'
+                ? feat.satSpec.replace(/\+/g, ', ')
+                : '';
             return (
               <div key={`${i}:${feat.raw}`} class={`feat-item feat-${feat.valuation}`}>
                 <div class="feat-top">
@@ -499,6 +555,30 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
                   {feat.valuation === 'unvalued' && (
                     <span class="feat-slot-badge" title="Unvalued feature">___</span>
                   )}
+                  {showDynamicUp && feat.valuation !== 'unvalued' && (() => {
+                    const isGlobalDyn = isFeatureGloballyDynamic(feat, activeDyn);
+                    const isDynOn = !!feat.dynamicUp || isGlobalDyn;
+                    const dynTitle = isGlobalDyn
+                      ? feat.dynamicUp
+                        ? 'Dynamic globally via Agree → Dynamic interaction (click to remove explicit ↑)'
+                        : 'Dynamic globally via Agree → Dynamic interaction'
+                      : feat.dynamicUp
+                        ? 'Remove dynamic interaction marker (↑)'
+                        : 'Dynamic interaction trigger (↑, Deal 2025)';
+                    return (
+                      <button
+                        type="button"
+                        class={`icon-btn small feat-strike-btn ${isDynOn ? 'on' : ''} ${isGlobalDyn ? 'global-dyn' : ''}`}
+                        data-global-dynamic={isGlobalDyn ? 'true' : undefined}
+                        title={dynTitle}
+                        aria-label={`Toggle dynamic interaction ↑ on feature ${i + 1}`}
+                        disabled={disabled || (isGlobalDyn && !feat.dynamicUp)}
+                        onClick={() => updateAt(i, { dynamicUp: !feat.dynamicUp })}
+                      >
+                        ↑
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
                     class={`icon-btn small feat-strike-btn ${feat.checked ? 'on' : ''}`}
@@ -549,43 +629,134 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
                     Valued
                   </button>
                 </div>
-                {(showIS || showHorizon) && (
+                {showInterpToggle && (
+                  <div class="seg small feat-interp-seg" role="group" aria-label={`Interpretability of feature ${i + 1}`}>
+                    <button
+                      type="button"
+                      data-testid={`feat-interp-i-${i}`}
+                      class={interp === 'i' ? 'on' : ''}
+                      disabled={disabled}
+                      title="Interpretable (adds i prefix in tree)"
+                      onClick={() => updateAt(i, { attr: setInterpPrefix(feat.attr, 'i') })}
+                    >
+                      Int (i)
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`feat-interp-u-${i}`}
+                      class={interp === 'u' ? 'on' : ''}
+                      disabled={disabled}
+                      title="Uninterpretable (adds u prefix in tree)"
+                      onClick={() => updateAt(i, { attr: setInterpPrefix(feat.attr, 'u') })}
+                    >
+                      Unint (u)
+                    </button>
+                  </div>
+                )}
+                {showArt && (
+                  <div class="feat-art-row">
+                    <button
+                      type="button"
+                      class="btn small"
+                      data-testid={`feat-art-and-${i}`}
+                      disabled={disabled}
+                      title="Append conjunct segment (∧) to this articulated probe"
+                      onClick={() => updateAt(i, { attr: `${feat.attr}∧${nextArticulatedSeg(feat.attr, '∧')}` })}
+                    >
+                      + ∧
+                    </button>
+                    <button
+                      type="button"
+                      class="btn small"
+                      data-testid={`feat-art-or-${i}`}
+                      disabled={disabled}
+                      title="Append disjunct segment (∨) to this articulated probe"
+                      onClick={() => updateAt(i, { attr: `${feat.attr}∨${nextArticulatedSeg(feat.attr, '∨')}` })}
+                    >
+                      + ∨
+                    </button>
+                    <span class="hint"><code>uφ∧PART: _</code> or <code>uPART∨PL: _</code></span>
+                  </div>
+                )}
+                {(showIS || showDeact || showRes || showHorizon) && (
                   <div class="feat-agree-meta">
                     {showIS && (
                       <>
                         <label class="feat-meta-field">
                           <span>INT</span>
-                          <select
+                          <input
+                            type="text"
                             aria-label={`Interaction spec on feature ${i + 1}`}
-                            value={feat.intSpec ?? ''}
+                            defaultValue={(feat.intSpec ?? '').replace(/\+/g, ', ')}
+                            placeholder="φ (comma-separated)"
                             disabled={disabled}
-                            onChange={(e) => updateAt(i, { intSpec: e.currentTarget.value || undefined })}
-                          >
-                            <option value="">Default (φ)</option>
-                            <option value="φ">φ</option>
-                            <option value="PART">PART</option>
-                            <option value="SPKR">SPKR</option>
-                            <option value="PL">PL</option>
-                            <option value="NUM">NUM</option>
-                            <option value="GEN">GEN</option>
-                          </select>
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                            }}
+                            onBlur={(e) => {
+                              const cleaned = (e.currentTarget as HTMLInputElement).value
+                                .split(/[+,]/)
+                                .map((x) => x.trim())
+                                .filter(Boolean)
+                                .join('+');
+                              updateAt(i, { intSpec: cleaned || undefined });
+                            }}
+                          />
                         </label>
                         <label class="feat-meta-field">
                           <span>SAT</span>
-                          <select
+                          <input
+                            type="text"
                             aria-label={`Satisfaction spec on feature ${i + 1}`}
-                            value={feat.satSpec ?? ''}
+                            defaultValue={satDisplay}
+                            placeholder="empty = insatiable"
                             disabled={disabled}
-                            onChange={(e) => updateAt(i, { satSpec: e.currentTarget.value || undefined })}
-                          >
-                            <option value="">Default ({defaultSatToken(agree.defaultSatisfaction)})</option>
-                            <option value="PART">PART</option>
-                            <option value="SPKR">SPKR</option>
-                            <option value="PL">PL</option>
-                            <option value="INSATIABLE">INSATIABLE</option>
-                          </select>
+                            onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                            }}
+                            onBlur={(e) => {
+                              const cleaned = (e.currentTarget as HTMLInputElement).value
+                                .split(/[+,]/)
+                                .map((x) => x.trim())
+                                .filter(Boolean)
+                                .join('+');
+                              updateAt(i, { satSpec: cleaned || undefined });
+                            }}
+                          />
                         </label>
                       </>
+                    )}
+                    {showDeact && (
+                      <label class="feat-meta-field">
+                        <span>Deact</span>
+                        <select
+                          aria-label={`Deactivation mode on feature ${i + 1}`}
+                          value={feat.deactSpec ?? ''}
+                          disabled={disabled}
+                          onChange={(e) => updateAt(i, { deactSpec: (e.currentTarget.value || undefined) as FeatureDraft['deactSpec'] })}
+                        >
+                          <option value="">Default ({agree.articulatedDeactivation === 'all-or-nothing' ? 'all' : 'some'})</option>
+                          <option value="some">Some-is-enough</option>
+                          <option value="all">All-or-nothing</option>
+                        </select>
+                      </label>
+                    )}
+                    {showRes && (
+                      <label class="feat-meta-field">
+                        <span>Multi-goal</span>
+                        <select
+                          aria-label={`Multi-goal realization on feature ${i + 1}`}
+                          value={feat.resSpec ?? ''}
+                          disabled={disabled}
+                          onChange={(e) => updateAt(i, { resSpec: (e.currentTarget.value || undefined) as FeatureDraft['resSpec'] })}
+                        >
+                          <option value="">Separate</option>
+                          <option value="cumulative">Cumulative</option>
+                          <option value="marked">Most marked</option>
+                        </select>
+                      </label>
                     )}
                     {showHorizon && (
                       <label class="feat-meta-field">
@@ -612,19 +783,13 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
         </div>
       )}
       <div class="row wrap feat-add-row">
-        <button type="button" class="btn small" disabled={disabled} onClick={() => addFeature('unvalued')} title="Add an unvalued feature (uφ: _)">
-          + Unvalued
-        </button>
-        <button type="button" class="btn small" disabled={disabled} onClick={() => addFeature('valued')} title="Add a valued feature (φ: 3SG)">
-          + Valued
-        </button>
-        <button type="button" class="btn small" disabled={disabled} onClick={() => addFeature('unspecified')} title="Add a plain feature">
-          + Plain
+        <button type="button" class="btn small" data-testid="add-feature" disabled={disabled} onClick={addFeature} title="Add a feature (adjust Plain / Unvalued / Valued and options inside)">
+          + Feature
         </button>
       </div>
       {showAgree && (
         <div class="feat-agree-box" data-testid="agree-feature-helpers">
-          <div class="feat-agree-title">Agree helpers ({agree.featureGeometry})</div>
+          <div class="feat-agree-title">Agree helpers</div>
           <div class="feat-chip-row">
             {probeChips.map((ch) => (
               <button key={ch.label} type="button" class="feat-chip" disabled={disabled} title={ch.title} onClick={() => upsertChip(ch.draft)}>
@@ -639,19 +804,14 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
               </button>
             ))}
           </div>
-          {agree.featureGeometry === 'privative-geometry' && agree.thirdPersonRep === 'absent' && (
-            <p class="hint feat-agree-hint">3rd person is absent under current geometry settings.</p>
-          )}
-          {agree.featureGeometry === 'hybrid-nevins2011' && (
-            <p class="hint feat-agree-hint">Hybrid φ: binary Person ([±PART, ±AUTH]) + privative Number (SG is absent).</p>
-          )}
           {showCaseChips && (
             <div class="feat-chip-row">
               {[
                 { label: '+ uCase: _', title: 'Add unvalued Case feature', draft: { attr: 'uCase', valuation: 'unvalued' as const, notation: 'colon' as const } },
                 { label: '+ Case: NOM', title: 'Add nominative Case (unmarked)', draft: { attr: 'Case', valuation: 'valued' as const, value: 'NOM', notation: 'colon' as const } },
                 { label: '+ Case: ACC', title: 'Add accusative Case (dependent)', draft: { attr: 'Case', valuation: 'valued' as const, value: 'ACC', notation: 'colon' as const } },
-                { label: '+ Case: DAT', title: 'Add dative Case (lexical)', draft: { attr: 'Case', valuation: 'valued' as const, value: 'DAT', notation: 'colon' as const } },
+                { label: '+ Case: ERG', title: 'Add ergative Case (structural/dependent)', draft: { attr: 'Case', valuation: 'valued' as const, value: 'ERG', notation: 'colon' as const } },
+                { label: '+ Case: DAT', title: 'Add dative Case (structural/dependent)', draft: { attr: 'Case', valuation: 'valued' as const, value: 'DAT', notation: 'colon' as const } },
               ].map((ch) => (
                 <button key={ch.label} type="button" class="feat-chip" disabled={disabled} title={ch.title} onClick={() => upsertChip(ch.draft)}>
                   {ch.label}
@@ -661,7 +821,26 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
           )}
         </div>
       )}
-      <p class="hint">Syntax: <code>uφ: _</code> (unvalued), <code>φ: 3SG</code> or <code>+PART</code> (valued), <code>~~…~~</code> (checked).</p>
+      <div class="feat-guide">
+        <p>
+          <strong>Syntax:</strong>{' '}
+          <code>uφ: _</code> / <code>uPers: _</code> / <code>uNum: _</code> (unvalued probe),{' '}
+          <code>iφ: 3SG</code> (bundled), <code>φ, PART, SPKR, ADDR, PL</code> (privative),{' '}
+          <code>+PART, -AUTH, -PL</code> (binary), <code>~~…~~</code> (checked/deleted).
+        </p>
+        <p>
+          <strong>Per-probe modifiers:</strong>{' '}
+          <code>INT:φ SAT:PART</code> (comma-separated in inputs; saved as <code>+</code>; empty <code>SAT</code> = insatiable),{' '}
+          <code>PART↑</code> (dynamic trigger), <code>uφ∧PART: _</code> / <code>uPART∨PL: _</code> (articulated; ASCII <code>&amp;</code>/<code>|</code> also accepted),{' '}
+          <code>DEACT:some|all</code>, <code>RES:separate|cumulative|marked</code>, <code>uφ⊣CP: _</code> (horizon), <code>CL</code> (defective goal).
+        </p>
+        <p>
+          <strong>Depends on Agree tab:</strong>{' '}
+          <em>Interpretability &amp; valuation</em> shows/hides <code>i</code>/<code>u</code> toggles;{' '}
+          <em>Probe architecture</em> switches <code>INT</code>/<code>SAT</code> + <code>↑</code> (I&amp;S) vs. <code>∧</code>/<code>∨</code> + <code>DEACT</code> (Articulated) and <code>Multi-goal</code>;{' '}
+          <em>Locality</em> shows <code>⊣XP</code> horizons; <em>Defective goals</em> adds <code>+ CL</code>; Case/Activity settings add Case chips; <em>Agree vs. Move timing</em> adds <code>•F•</code>/<code>•EF•</code>.
+        </p>
+      </div>
     </div>
   );
 }
@@ -843,7 +1022,7 @@ function NodePanel({ n }: { n: DNode }) {
           disabled={disabled && !scopeThis}
           onCommit={(v) => A.setFeatures(n, v)}
         />
-        <TextField key={'m' + n.key + scopeThis} mono label="Meaning: formula : type" value={pick(own?.sem ?? (scopeThis ? A.chainRef(n)?.sem : undefined), srcNode?.sem ?? '')} placeholder="lambda x. cat(x) : <e,t>" onCommit={(v) => A.setMeaning(n, v)} />
+        <TextField key={'m' + n.key + scopeThis} mono label="Meaning: formula : type" value={pick(own?.sem ?? (scopeThis ? A.chainRef(n)?.sem : undefined), srcNode?.sem ?? '')} placeholder="lambda x_e. cat(x) : <e,t>" onCommit={(v) => A.setMeaning(n, v)} />
         {n.sem?.computed && n.sem.source && (
           <button class="btn small" onClick={() => A.keepComputedMeaning(n)} title={n.sem.source}>
             Write the computed meaning into the code

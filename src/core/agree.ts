@@ -2,12 +2,13 @@ import type { AArrow, ANode, PosMods } from './ast';
 import { buildTree, defaultBuildOptions } from './build';
 import type { BuildOptions } from './build';
 import * as E from './edits';
-import { formatFeature } from './features';
+import { formatFeature, parseFeature } from './features';
 import type { DFeature } from './features';
+import { formatDoc } from './format';
 import { analyseLabel } from './modes';
 import type { DNode, DTree } from './model';
 import { parse } from './parser';
-import { plain } from './richtext';
+import { parseRich, plain } from './richtext';
 
 /* -------------------------------------------------------------------------- */
 /*  1. Audited 9-Group Parametric Typology of Agree Theories                  */
@@ -20,20 +21,208 @@ export type CyclicExpansion = 'head-projection' | 'xp-projection';
 export type BidirectionalPriority = 'down-first' | 'up-first' | 'simultaneous';
 
 export type InterpretabilityLink = 'biconditional' | 'dissociated';
-export type FeatureGeometry = 'flat' | 'privative-geometry' | 'binary' | 'hybrid-nevins2011';
-export type ThirdPersonRep = 'phi-node' | 'absent';
-export type ProbeGranularity = 'bundled' | 'split';
 
 export type ProbeModel = 'single' | 'multiple' | 'interaction-satisfaction' | 'articulated';
+export type MultiProbeBehavior = 'independent' | 'composite' | 'ordered-stop' | 'ordered-pmc';
 export type MultipleConstraints = 'unrestricted' | 'contiguous-matched';
-export type DefaultSatisfaction = 'participant' | 'speaker' | 'plural' | 'insatiable';
-export type MultiGoalResolution = 'cumulative' | 'marked-wins' | 'gluttony-crash';
+export const BUILTIN_DYNAMIC_INTERACTION_OPTIONS = ['part', 'spkr', 'pl'] as const;
+export type BuiltinDynamicInteractionOption = (typeof BUILTIN_DYNAMIC_INTERACTION_OPTIONS)[number];
+export type DynamicInteractionSet = string;
 
-export type ValuationMechanism = 'copy' | 'sharing';
-export type CaseAssignment = 'agree-reflex' | 'independent';
+export function parseDynamicInteraction(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(',')) {
+    const tok = part.trim().toLowerCase().replace(/\s+/g, '');
+    if (!tok || tok === 'target-marked' || tok === 'off') continue;
+    if (!seen.has(tok)) {
+      seen.add(tok);
+      out.push(tok);
+    }
+  }
+  return out;
+}
+
+export function formatDynamicInteraction(opts: Iterable<string>): DynamicInteractionSet {
+  const seen = new Set<string>();
+  const builtins: string[] = [];
+  const custom: string[] = [];
+  for (const raw of opts) {
+    const tok = raw.trim().toLowerCase().replace(/[,\s]+/g, '');
+    if (!tok || tok === 'target-marked' || tok === 'off' || seen.has(tok)) continue;
+    seen.add(tok);
+    if ((BUILTIN_DYNAMIC_INTERACTION_OPTIONS as readonly string[]).includes(tok)) builtins.push(tok);
+    else custom.push(tok);
+  }
+  const orderedBuiltins = BUILTIN_DYNAMIC_INTERACTION_OPTIONS.filter((b) => builtins.includes(b));
+  return [...orderedBuiltins, ...custom].join(',');
+}
+
+export function toggleDynamicInteraction(raw: string, opt: string): DynamicInteractionSet {
+  const norm = opt.trim().toLowerCase().replace(/[,\s]+/g, '');
+  if (!norm || norm === 'target-marked') return formatDynamicInteraction(parseDynamicInteraction(raw));
+  const next = new Set(parseDynamicInteraction(raw));
+  if (next.has(norm)) next.delete(norm);
+  else next.add(norm);
+  return formatDynamicInteraction(next);
+}
+
+export function addDynamicInteraction(raw: string, token: string): DynamicInteractionSet {
+  const norm = token.trim().toLowerCase().replace(/[,\s]+/g, '');
+  if (!norm || norm === 'target-marked' || norm === 'off') return formatDynamicInteraction(parseDynamicInteraction(raw));
+  const next = new Set(parseDynamicInteraction(raw));
+  next.add(norm);
+  return formatDynamicInteraction(next);
+}
+export type MultiGoalResolution = 'separate' | 'cumulative' | 'marked-wins';
+export type ArticulatedDeactivation = 'some-is-enough' | 'all-or-nothing';
+export type ArticulatedLogic = 'conjunctive' | 'disjunctive';
+
+export type ValuationMechanism = 'copy' | 'sharing' | 'form-copy';
+export type DefectiveGoalsMode = 'off' | 'incorporate';
+export type NomCaseMode = 'off' | 'nom-agree' | 'nom-default';
+export type AccCaseMode = 'off' | 'acc-v' | 'acc-dep';
+export type ErgCaseMode = 'off' | 'erg-v' | 'erg-dep';
+export type DatCaseMode = 'off' | 'dat-appl' | 'dat-dep';
+export type CaseAssignmentOption =
+  | 'nom-agree'
+  | 'nom-default'
+  | 'acc-v'
+  | 'acc-dep'
+  | 'erg-v'
+  | 'erg-dep'
+  | 'dat-appl'
+  | 'dat-dep';
+export const ALL_CASE_ASSIGNMENT_OPTIONS: readonly CaseAssignmentOption[] = [
+  'nom-agree',
+  'nom-default',
+  'acc-v',
+  'acc-dep',
+  'erg-v',
+  'erg-dep',
+  'dat-appl',
+  'dat-dep',
+];
+export type CaseAssignmentSet = string;
+
+export interface CaseAssignmentConfig {
+  nom: NomCaseMode;
+  acc: AccCaseMode;
+  erg: ErgCaseMode;
+  dat: DatCaseMode;
+  hasAnyDep: boolean;
+}
+
+export function parseCaseAssignment(raw: string): CaseAssignmentOption[] {
+  const tokens = raw
+    .split(',')
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean);
+  const hasRawDepMech = tokens.includes('dependent-transitive') || tokens.includes('dependent-stack');
+  const hasExplicitDepSlot = tokens.includes('acc-dep') || tokens.includes('erg-dep') || tokens.includes('dat-dep');
+  const present = new Set<CaseAssignmentOption>();
+  for (const tok of tokens) {
+    if (tok === 'agree-nom') {
+      present.add('nom-agree');
+    } else if (tok === 'agree-acc') {
+      present.add('acc-v');
+    } else if (tok === 'agree-reflex') {
+      present.add('nom-agree');
+      if (!hasRawDepMech && !tokens.includes('acc-dep')) present.add('acc-v');
+    } else if ((ALL_CASE_ASSIGNMENT_OPTIONS as readonly string[]).includes(tok)) {
+      present.add(tok as CaseAssignmentOption);
+    }
+  }
+  // Legacy bare dependent-transitive / dependent-stack without explicit slot tokens
+  if (hasRawDepMech && !hasExplicitDepSlot) {
+    if (!present.has('acc-v')) present.add('acc-dep');
+    if (!present.has('erg-v')) present.add('erg-dep');
+  }
+  // Per-slot mutual exclusions (v cannot assign structural Agree to both ACC and ERG simultaneously)
+  if (present.has('nom-agree') && present.has('nom-default')) present.delete('nom-agree');
+  if (present.has('acc-v') && present.has('acc-dep')) present.delete('acc-v');
+  if (present.has('erg-v') && present.has('erg-dep')) present.delete('erg-v');
+  if (present.has('acc-v') && present.has('erg-v')) present.delete('acc-v');
+  if (present.has('dat-appl') && present.has('dat-dep')) present.delete('dat-appl');
+  return ALL_CASE_ASSIGNMENT_OPTIONS.filter((o) => present.has(o));
+}
+
+export function getCaseConfig(raw: string): CaseAssignmentConfig {
+  const opts = new Set(parseCaseAssignment(raw));
+  const nom: NomCaseMode = opts.has('nom-default')
+    ? 'nom-default'
+    : opts.has('nom-agree')
+      ? 'nom-agree'
+      : 'off';
+  const acc: AccCaseMode = opts.has('acc-dep')
+    ? 'acc-dep'
+    : opts.has('acc-v')
+      ? 'acc-v'
+      : 'off';
+  const erg: ErgCaseMode = opts.has('erg-dep')
+    ? 'erg-dep'
+    : opts.has('erg-v')
+      ? 'erg-v'
+      : 'off';
+  const dat: DatCaseMode = opts.has('dat-dep')
+    ? 'dat-dep'
+    : opts.has('dat-appl')
+      ? 'dat-appl'
+      : 'off';
+  const hasAnyDep = acc === 'acc-dep' || erg === 'erg-dep' || dat === 'dat-dep';
+  return { nom, acc, erg, dat, hasAnyDep };
+}
+
+export function formatCaseAssignment(opts: Iterable<CaseAssignmentOption>): CaseAssignmentSet {
+  const present = new Set(opts);
+  return ALL_CASE_ASSIGNMENT_OPTIONS.filter((o) => present.has(o)).join(',');
+}
+
+export function setCaseConfig(
+  raw: string,
+  patch: Partial<Omit<CaseAssignmentConfig, 'hasAnyDep'>>,
+): CaseAssignmentSet {
+  const cur = getCaseConfig(raw);
+  const nom = patch.nom ?? cur.nom;
+  let acc = patch.acc ?? cur.acc;
+  let erg = patch.erg ?? cur.erg;
+  const dat = patch.dat ?? cur.dat;
+  if (patch.acc === 'acc-v' && erg === 'erg-v') erg = 'off';
+  else if (patch.erg === 'erg-v' && acc === 'acc-v') acc = 'off';
+  const opts: CaseAssignmentOption[] = [];
+  if (nom !== 'off') opts.push(nom);
+  if (acc !== 'off') opts.push(acc);
+  if (erg !== 'off') opts.push(erg);
+  if (dat !== 'off') opts.push(dat);
+  return formatCaseAssignment(opts);
+}
+
+export function toggleCaseAssignment(raw: string, opt: CaseAssignmentOption): CaseAssignmentSet {
+  const cur = getCaseConfig(raw);
+  switch (opt) {
+    case 'nom-agree':
+      return setCaseConfig(raw, { nom: cur.nom === 'nom-agree' ? 'off' : 'nom-agree' });
+    case 'nom-default':
+      return setCaseConfig(raw, { nom: cur.nom === 'nom-default' ? 'off' : 'nom-default' });
+    case 'acc-v':
+      return setCaseConfig(raw, { acc: cur.acc === 'acc-v' ? 'off' : 'acc-v' });
+    case 'acc-dep':
+      return setCaseConfig(raw, { acc: cur.acc === 'acc-dep' ? 'off' : 'acc-dep' });
+    case 'erg-v':
+      return setCaseConfig(raw, { erg: cur.erg === 'erg-v' ? 'off' : 'erg-v' });
+    case 'erg-dep':
+      return setCaseConfig(raw, { erg: cur.erg === 'erg-dep' ? 'off' : 'erg-dep' });
+    case 'dat-appl':
+      return setCaseConfig(raw, { dat: cur.dat === 'dat-appl' ? 'off' : 'dat-appl' });
+    case 'dat-dep':
+      return setCaseConfig(raw, { dat: cur.dat === 'dat-dep' ? 'off' : 'dat-dep' });
+  }
+}
+
 export type CheckedMarking = 'strike-uninterpretable' | 'keep-plain';
 
-export type SearchOrder = 'bfs' | 'dfs' | 'equidistant-specs';
+export type SearchOrder = 'bfs' | 'dfs';
+export type EquidistantSpecs = 'strict' | 'equidistant' | 'best-match';
 export type LocalityModel = 'pic1' | 'pic2' | 'horizons' | 'none';
 export type PhaseHead = 'C' | 'v' | 'D' | 'P';
 export const ALL_PHASE_HEADS: readonly PhaseHead[] = ['C', 'v', 'D', 'P'];
@@ -83,20 +272,21 @@ export interface AgreeSettings {
   bidirectionalPriority: BidirectionalPriority;
   // Group 3 — Feature system
   interpretabilityLink: InterpretabilityLink;
-  featureGeometry: FeatureGeometry;
-  thirdPersonRep: ThirdPersonRep;
-  probeGranularity: ProbeGranularity;
   // Group 4 — Probe & multi-goal behavior
   probeModel: ProbeModel;
+  multiProbeBehavior: MultiProbeBehavior;
   multipleConstraints: MultipleConstraints;
-  defaultSatisfaction: DefaultSatisfaction;
-  multiGoalResolution: MultiGoalResolution;
+  dynamicInteraction: DynamicInteractionSet;
+  featureGluttony: boolean;
+  articulatedDeactivation: ArticulatedDeactivation;
   // Group 5 — Valuation & feature effects
   valuationMechanism: ValuationMechanism;
-  caseAssignment: CaseAssignment;
+  defectiveGoals: DefectiveGoalsMode;
+  caseAssignment: CaseAssignmentSet;
   checkedMarking: CheckedMarking;
   // Group 6 — Minimal search & locality
   searchOrder: SearchOrder;
+  equidistantSpecs: EquidistantSpecs;
   locality: LocalityModel;
   phaseHeads: PhaseHeadSet;
   horizonCategory: HorizonCategory;
@@ -109,9 +299,10 @@ export interface AgreeSettings {
   failureOutcome: FailureOutcome;
   defaultValue: string;
   personLicensing: PersonLicensing;
-  // Group 9 — Conjunctions (&P) & Agree–Move timing
+  // Group 9 — Conjunctions (&P) agreement
   conjunctionAgree: ConjunctionAgree;
   conjunctionConsistency: boolean;
+  // Group 10 — Agree vs. Move timing
   agreeMoveTiming: AgreeMoveTiming;
 }
 
@@ -123,20 +314,21 @@ export const defaultAgreeSettings: AgreeSettings = {
   bidirectionalPriority: 'down-first',
 
   interpretabilityLink: 'dissociated',
-  featureGeometry: 'privative-geometry',
-  thirdPersonRep: 'phi-node',
-  probeGranularity: 'bundled',
 
   probeModel: 'single',
+  multiProbeBehavior: 'independent',
   multipleConstraints: 'unrestricted',
-  defaultSatisfaction: 'participant',
-  multiGoalResolution: 'cumulative',
+  dynamicInteraction: '',
+  featureGluttony: false,
+  articulatedDeactivation: 'some-is-enough',
 
   valuationMechanism: 'copy',
-  caseAssignment: 'independent',
-  checkedMarking: 'strike-uninterpretable',
+  defectiveGoals: 'off',
+  caseAssignment: '',
+  checkedMarking: 'keep-plain',
 
   searchOrder: 'bfs',
+  equidistantSpecs: 'strict',
   locality: 'pic1',
   phaseHeads: 'C,v',
   horizonCategory: 'CP',
@@ -144,7 +336,7 @@ export const defaultAgreeSettings: AgreeSettings = {
 
   activityCondition: 'inactive-ok',
   caseDiscrimination: 'unmarked-only',
-  intervention: 'defective',
+  intervention: 'skip',
 
   failureOutcome: 'default',
   defaultValue: '3SG',
@@ -159,16 +351,20 @@ export interface AgreeControlVisibility {
   upwardTrigger: boolean;
   cyclicExpansion: boolean;
   bidirectionalPriority: boolean;
-  thirdPersonRep: boolean;
+  interpretabilityLink: boolean;
   multipleConstraints: boolean;
-  defaultSatisfaction: boolean;
-  multiGoalResolution: boolean;
+  dynamicInteraction: boolean;
+  featureGluttony: boolean;
+  articulatedDeactivation: boolean;
+  defectiveGoals: boolean;
   caseAssignment: boolean;
   searchOrder: boolean;
+  equidistantSpecs: boolean;
   phaseHeads: boolean;
   horizonCategory: boolean;
   specifierOpacity: boolean;
   activityCondition: boolean;
+  intervention: boolean;
   defaultValue: boolean;
   conjunctionClosest: boolean;
   conjunctionConsistency: boolean;
@@ -177,20 +373,27 @@ export interface AgreeControlVisibility {
 
 /** Single source of truth for conditional parameter gating (UI + engine + tests). */
 export function visibleAgreeControls(s: AgreeSettings): AgreeControlVisibility {
+  const activityVisible = s.locus !== 'postsyntactic' && s.valuationMechanism !== 'form-copy';
+  const hasGoalEligibilityFilter =
+    (activityVisible && s.activityCondition === 'active-only') || s.caseDiscrimination !== 'none';
   return {
     upwardTrigger: s.direction === 'upward',
     cyclicExpansion: s.direction === 'cyclic',
     bidirectionalPriority: s.direction === 'bidirectional',
-    thirdPersonRep: s.featureGeometry === 'privative-geometry',
+    interpretabilityLink: s.valuationMechanism !== 'form-copy',
     multipleConstraints: s.probeModel === 'multiple',
-    defaultSatisfaction: s.probeModel === 'interaction-satisfaction',
-    multiGoalResolution: s.probeModel !== 'single',
+    dynamicInteraction: s.probeModel === 'interaction-satisfaction',
+    featureGluttony: s.probeModel !== 'single',
+    articulatedDeactivation: s.probeModel === 'articulated',
+    defectiveGoals: s.locus !== 'postsyntactic',
     caseAssignment: s.locus !== 'postsyntactic',
     searchOrder: s.direction !== 'upward',
+    equidistantSpecs: s.direction !== 'upward',
     phaseHeads: s.locality === 'pic1' || s.locality === 'pic2',
     horizonCategory: s.locality === 'horizons',
     specifierOpacity: s.direction !== 'upward',
-    activityCondition: s.locus !== 'postsyntactic',
+    activityCondition: activityVisible,
+    intervention: hasGoalEligibilityFilter,
     defaultValue: s.failureOutcome === 'default',
     conjunctionClosest: s.locus !== 'syntactic',
     conjunctionConsistency: s.conjunctionAgree !== 'resolved-only',
@@ -198,9 +401,68 @@ export function visibleAgreeControls(s: AgreeSettings): AgreeControlVisibility {
   };
 }
 
-/** Enforce hard cross-parameter invariants. */
+/** Enforce hard cross-parameter invariants, migrate legacy snapshots, and return only the 31 current keys. */
 export function normalizeAgreeSettings(raw: Partial<AgreeSettings> = {}): AgreeSettings {
-  const s: AgreeSettings = { ...defaultAgreeSettings, ...raw };
+  const r = raw as Record<string, unknown>;
+  const s: AgreeSettings = {
+    locus: (r.locus as AgreeLocus) ?? defaultAgreeSettings.locus,
+    direction: (r.direction as AgreeDirection) ?? defaultAgreeSettings.direction,
+    upwardTrigger: (r.upwardTrigger as UpwardTrigger) ?? defaultAgreeSettings.upwardTrigger,
+    cyclicExpansion: (r.cyclicExpansion as CyclicExpansion) ?? defaultAgreeSettings.cyclicExpansion,
+    bidirectionalPriority: (r.bidirectionalPriority as BidirectionalPriority) ?? defaultAgreeSettings.bidirectionalPriority,
+    interpretabilityLink: (r.interpretabilityLink as InterpretabilityLink) ?? defaultAgreeSettings.interpretabilityLink,
+    probeModel: (r.probeModel as ProbeModel) ?? defaultAgreeSettings.probeModel,
+    multiProbeBehavior: (r.multiProbeBehavior as MultiProbeBehavior) ?? defaultAgreeSettings.multiProbeBehavior,
+    multipleConstraints: (r.multipleConstraints as MultipleConstraints) ?? defaultAgreeSettings.multipleConstraints,
+    dynamicInteraction: defaultAgreeSettings.dynamicInteraction,
+    featureGluttony: typeof r.featureGluttony === 'boolean' ? r.featureGluttony : defaultAgreeSettings.featureGluttony,
+    articulatedDeactivation: (r.articulatedDeactivation as ArticulatedDeactivation) ?? defaultAgreeSettings.articulatedDeactivation,
+    valuationMechanism: (r.valuationMechanism as ValuationMechanism) ?? defaultAgreeSettings.valuationMechanism,
+    defectiveGoals: (r.defectiveGoals as DefectiveGoalsMode) ?? defaultAgreeSettings.defectiveGoals,
+    caseAssignment: defaultAgreeSettings.caseAssignment,
+    checkedMarking: (r.checkedMarking as CheckedMarking) ?? defaultAgreeSettings.checkedMarking,
+    searchOrder: (r.searchOrder as SearchOrder) ?? defaultAgreeSettings.searchOrder,
+    equidistantSpecs: (r.equidistantSpecs as EquidistantSpecs) ?? defaultAgreeSettings.equidistantSpecs,
+    locality: (r.locality as LocalityModel) ?? defaultAgreeSettings.locality,
+    phaseHeads: typeof r.phaseHeads === 'string' ? r.phaseHeads : defaultAgreeSettings.phaseHeads,
+    horizonCategory: (r.horizonCategory as HorizonCategory) ?? defaultAgreeSettings.horizonCategory,
+    specifierOpacity: (r.specifierOpacity as SpecifierOpacity) ?? defaultAgreeSettings.specifierOpacity,
+    activityCondition: (r.activityCondition as ActivityCondition) ?? defaultAgreeSettings.activityCondition,
+    caseDiscrimination: (r.caseDiscrimination as CaseDiscrimination) ?? defaultAgreeSettings.caseDiscrimination,
+    intervention: (r.intervention as InterventionModel) ?? defaultAgreeSettings.intervention,
+    failureOutcome: (r.failureOutcome as FailureOutcome) ?? defaultAgreeSettings.failureOutcome,
+    defaultValue: typeof r.defaultValue === 'string' ? r.defaultValue : defaultAgreeSettings.defaultValue,
+    personLicensing: (r.personLicensing as PersonLicensing) ?? defaultAgreeSettings.personLicensing,
+    conjunctionAgree: (r.conjunctionAgree as ConjunctionAgree) ?? defaultAgreeSettings.conjunctionAgree,
+    conjunctionConsistency: typeof r.conjunctionConsistency === 'boolean' ? r.conjunctionConsistency : defaultAgreeSettings.conjunctionConsistency,
+    agreeMoveTiming: (r.agreeMoveTiming as AgreeMoveTiming) ?? defaultAgreeSettings.agreeMoveTiming,
+  };
+
+  const rawDyn = r.dynamicInteraction;
+  if (rawDyn === false || rawDyn === 'off' || rawDyn === undefined || rawDyn === null) s.dynamicInteraction = '';
+  else if (rawDyn === true) s.dynamicInteraction = 'part';
+  else if (rawDyn === 'part-spkr') s.dynamicInteraction = 'part,spkr';
+  else if (typeof rawDyn === 'string') s.dynamicInteraction = formatDynamicInteraction(parseDynamicInteraction(rawDyn));
+
+  if (r.searchOrder === 'equidistant-specs') {
+    s.searchOrder = 'bfs';
+    s.equidistantSpecs = 'best-match';
+  }
+
+  if (r.multiGoalResolution === 'gluttony-crash') {
+    s.featureGluttony = true;
+  }
+
+  const rawCase = r.caseAssignment;
+  if (rawCase === 'independent' || rawCase === false || rawCase === undefined || rawCase === null) {
+    s.caseAssignment = '';
+  } else if (typeof rawCase === 'string') {
+    if (rawCase.toLowerCase().includes('dependent-stack') && r.multiProbeBehavior === undefined) {
+      s.multiProbeBehavior = 'ordered-pmc';
+    }
+    s.caseAssignment = formatCaseAssignment(parseCaseAssignment(rawCase));
+  }
+
   s.phaseHeads = formatPhaseHeads(parsePhaseHeads(s.phaseHeads));
   if (s.locus === 'syntactic' && s.conjunctionAgree === 'closest') {
     s.conjunctionAgree = 'highest';
@@ -222,17 +484,18 @@ export const AGREE_PARAM_LABELS: Record<keyof AgreeSettings, string> = {
   cyclicExpansion: 'cyclic expansion domain',
   bidirectionalPriority: 'bidirectional priority',
   interpretabilityLink: 'interpretability & valuation link',
-  featureGeometry: 'feature geometry',
-  thirdPersonRep: '3rd person representation',
-  probeGranularity: 'probe granularity',
   probeModel: 'probe architecture',
+  multiProbeBehavior: 'multi-probe head behavior',
   multipleConstraints: 'Multiple Agree constraint',
-  defaultSatisfaction: 'default satisfaction (SAT)',
-  multiGoalResolution: 'multi-goal resolution',
+  dynamicInteraction: 'dynamic interaction',
+  featureGluttony: 'Feature Gluttony',
+  articulatedDeactivation: 'default probe deactivation',
   valuationMechanism: 'valuation mechanism',
+  defectiveGoals: 'defective goals',
   caseAssignment: 'case assignment',
   checkedMarking: 'checked feature marking',
   searchOrder: 'search order',
+  equidistantSpecs: 'equidistant specifiers',
   locality: 'locality barriers',
   phaseHeads: 'phase heads',
   horizonCategory: 'default horizon category',
@@ -254,15 +517,12 @@ export function visibleAgreeKeys(s: AgreeSettings): (keyof AgreeSettings)[] {
   const keys: (keyof AgreeSettings)[] = [
     'locus',
     'direction',
-    'interpretabilityLink',
-    'featureGeometry',
-    'probeGranularity',
     'probeModel',
+    'multiProbeBehavior',
     'valuationMechanism',
     'checkedMarking',
     'locality',
     'caseDiscrimination',
-    'intervention',
     'failureOutcome',
     'personLicensing',
     'conjunctionAgree',
@@ -270,16 +530,20 @@ export function visibleAgreeKeys(s: AgreeSettings): (keyof AgreeSettings)[] {
   if (vis.upwardTrigger) keys.push('upwardTrigger');
   if (vis.cyclicExpansion) keys.push('cyclicExpansion');
   if (vis.bidirectionalPriority) keys.push('bidirectionalPriority');
-  if (vis.thirdPersonRep) keys.push('thirdPersonRep');
+  if (vis.interpretabilityLink) keys.push('interpretabilityLink');
   if (vis.multipleConstraints) keys.push('multipleConstraints');
-  if (vis.defaultSatisfaction) keys.push('defaultSatisfaction');
-  if (vis.multiGoalResolution) keys.push('multiGoalResolution');
+  if (vis.dynamicInteraction) keys.push('dynamicInteraction');
+  if (vis.featureGluttony) keys.push('featureGluttony');
+  if (vis.articulatedDeactivation) keys.push('articulatedDeactivation');
+  if (vis.defectiveGoals) keys.push('defectiveGoals');
   if (vis.caseAssignment) keys.push('caseAssignment');
   if (vis.searchOrder) keys.push('searchOrder');
+  if (vis.equidistantSpecs) keys.push('equidistantSpecs');
   if (vis.phaseHeads) keys.push('phaseHeads');
   if (vis.horizonCategory) keys.push('horizonCategory');
   if (vis.specifierOpacity) keys.push('specifierOpacity');
   if (vis.activityCondition) keys.push('activityCondition');
+  if (vis.intervention) keys.push('intervention');
   if (vis.defaultValue) keys.push('defaultValue');
   if (vis.conjunctionConsistency) keys.push('conjunctionConsistency');
   if (vis.agreeMoveTiming) keys.push('agreeMoveTiming');
@@ -310,13 +574,18 @@ interface ParsedAgreeFeat {
   checked: boolean;
   /** Deleted silently by failure repair (`failureOutcome: 'delete'`). Always renders struck through. */
   deleted?: boolean;
-  /** Optional inline INT / SAT / Horizon / Articulated metadata. */
+  /** Optional inline INT / SAT / DEACT / RES / Horizon / Articulated metadata. */
   intSpec?: string[];
   satSpec?: string[];
+  deactSpec?: ArticulatedDeactivation;
+  resSpec?: MultiGoalResolution;
   horizonCat?: string;
   articulated?: string[];
+  articulatedOp?: ArticulatedLogic;
   /** Movement trigger markers (Georgi 2017): •F•, •WH•, EPP, •EF•. */
   moveTrigger?: 'final' | 'ef';
+  /** Deal (2024/2025) target-side dynamic interaction marker `↑`. */
+  dynamicUp?: boolean;
   /** Parsed φ subcomponents when valued. */
   person?: 1 | 2 | 3;
   number?: 'SG' | 'DU' | 'PL';
@@ -355,7 +624,7 @@ function classifyFamily(attr: string): { family: FeatureFamily; interpretable: b
   }
   const low = core.toLowerCase();
   if (low === 'φ' || low === 'phi') return { family: 'phi', interpretable, normAttr: 'phi' };
-  if (low === 'pers' || low === 'person' || low === 'part' || low === 'participant' || low === 'spkr' || low === 'speaker' || low === 'auth' || low === 'author' || low === 'π') {
+  if (low === 'pers' || low === 'person' || low === 'part' || low === 'participant' || low === 'spkr' || low === 'speaker' || low === 'auth' || low === 'author' || low === 'addr' || low === 'addressee' || low === 'π') {
     return { family: 'person', interpretable, normAttr: low === 'π' ? 'person' : low };
   }
   if (low === 'num' || low === 'number' || low === 'pl' || low === 'plural' || low === 'sg' || low === 'du' || low === 'aug' || low === '#') {
@@ -409,15 +678,53 @@ function parseAgreeFeat(spec: DFeature, index: number): ParsedAgreeFeat {
   const satSpec = spec.satSpec
     ? spec.satSpec.split(/[+,]/).map((x) => x.trim().toUpperCase()).filter(Boolean)
     : undefined;
+  const deactSpec: ArticulatedDeactivation | undefined =
+    spec.deactSpec === 'some'
+      ? 'some-is-enough'
+      : spec.deactSpec === 'all'
+        ? 'all-or-nothing'
+        : undefined;
+  const resSpec: MultiGoalResolution | undefined =
+    spec.resSpec === 'marked'
+      ? 'marked-wins'
+      : spec.resSpec === 'separate' || spec.resSpec === 'cumulative'
+        ? spec.resSpec
+        : undefined;
 
-  // Clean attribute when horizon suffix is attached
-  const cleanAttr = spec.attr.replace(/⊣\s*[A-Za-z']+/, '').trim();
-  const { family, interpretable: baseInterp, normAttr } = classifyFamily(cleanAttr);
+  // Clean attribute when horizon suffix or dynamic ↑ marker is attached
+  const cleanAttr = spec.attr.replace(/⊣\s*[A-Za-z']+/, '').replace(/↑$/, '').trim();
+  const dynamicUp = !!spec.dynamicUp || spec.attr.trim().endsWith('↑') || (!!spec.value && spec.value.trim().endsWith('↑'));
+
+  // Inline Hammerly (2024) logically joined articulated probe: e.g. uPART∨PL, uφ∧PART (also accepts ASCII | and &)
+  let articulated: string[] | undefined;
+  let articulatedOp: ArticulatedLogic | undefined;
+  if (/[∨∧|&]/.test(cleanAttr)) {
+    articulatedOp = /[∨|]/.test(cleanAttr) ? 'disjunctive' : 'conjunctive';
+    articulated = cleanAttr
+      .split(/[∨∧|&]/)
+      .map((rawPart) => {
+        const part = rawPart.trim().replace(/^[ui](?=[A-ZφΦ]|part|spkr|auth|addr|pl|num|phi)/i, '');
+        const low = part.toLowerCase();
+        if (low === 'φ' || low === 'phi') return 'PHI';
+        if (low === 'part' || low === 'participant') return 'PART';
+        if (low === 'spkr' || low === 'speaker' || low === 'auth' || low === 'author') return 'SPKR';
+        if (low === 'addr' || low === 'addressee') return 'ADDR';
+        if (low === 'pl' || low === 'plural') return 'PL';
+        if (low === 'num' || low === 'number') return 'NUM';
+        return part.toUpperCase();
+      })
+      .filter(Boolean);
+  }
+
+  const classified = classifyFamily(cleanAttr);
+  const family: FeatureFamily = articulated ? 'phi' : classified.family;
+  const baseInterp = articulated ? false : classified.interpretable;
+  const normAttr = articulated ? 'phi' : classified.normAttr;
   // Treat `_ INT:PART SAT:SPKR` / `? ...` / `□ ...` as unvalued
   const hasInlineMeta = !!(intSpec || satSpec || horizonCat);
   const valueLooksBlank = !!spec.value && /^(_+|—+|–+|\?|□|\[\s*\])(\s|$)/.test(spec.value.trim());
   let valued = hasInlineMeta && valueLooksBlank ? false : spec.valuation === 'valued';
-  let value = valued ? spec.value : undefined;
+  let value = valued ? spec.value?.replace(/↑$/, '').trim() : undefined;
   let person: 1 | 2 | 3 | undefined;
   let number: 'SG' | 'DU' | 'PL' | undefined;
   let gender: string | undefined;
@@ -429,7 +736,7 @@ function parseAgreeFeat(spec: DFeature, index: number): ParsedAgreeFeat {
   if (!valued && spec.valuation === 'unspecified' && !hasUOrI) {
     if (normAttr === 'spkr' || normAttr === 'speaker' || normAttr === 'auth' || normAttr === 'author') {
       valued = true; person = 1; value = '1';
-    } else if (normAttr === 'part' || normAttr === 'participant') {
+    } else if (normAttr === 'part' || normAttr === 'participant' || normAttr === 'addr' || normAttr === 'addressee') {
       valued = true; person = 2; value = '2';
     } else if (normAttr === 'phi') {
       valued = true; person = 3; value = '3';
@@ -478,7 +785,12 @@ function parseAgreeFeat(spec: DFeature, index: number): ParsedAgreeFeat {
     checked,
     intSpec,
     satSpec,
+    deactSpec,
+    resSpec,
     horizonCat,
+    articulated,
+    articulatedOp,
+    dynamicUp: dynamicUp || undefined,
     person,
     number,
     gender,
@@ -523,13 +835,16 @@ function formatFeat(f: ParsedAgreeFeat, s: AgreeSettings): string {
         ...(f.horizonCat ? { horizon: f.horizonCat } : {}),
         ...(f.intSpec?.length ? { intSpec: f.intSpec.join('+') } : {}),
         ...(f.satSpec?.length ? { satSpec: f.satSpec.join('+') } : {}),
+        ...(f.deactSpec ? { deactSpec: (f.deactSpec === 'all-or-nothing' ? 'all' : 'some') as 'some' | 'all' } : {}),
+        ...(f.resSpec ? { resSpec: (f.resSpec === 'marked-wins' ? 'marked' : f.resSpec) as 'separate' | 'cumulative' | 'marked' } : {}),
       }
     : f.horizonCat
       ? { horizon: f.horizonCat }
       : {};
   if (f.spec.notation === 'sign' && (f.value === '+' || f.value === '-')) {
     const h = f.horizonCat ? `⊣${f.horizonCat}` : '';
-    const body = `${f.value}${attr}${h}${shareSuffix}`;
+    const up = f.dynamicUp ? '↑' : '';
+    const body = `${f.value}${attr}${h}${up}${shareSuffix}`;
     return checked ? `~~${body}~~` : body;
   }
   if (!f.valued) {
@@ -544,10 +859,11 @@ function formatFeat(f: ParsedAgreeFeat, s: AgreeSettings): string {
     return checked ? `~~${base.slice(2, -2)}${shareSuffix}~~` : `${base}${shareSuffix}`;
   }
   if (f.spec.valuation === 'unspecified' && f.spec.notation === 'plain') {
-    const body = `${attr}${shareSuffix}`;
+    const up = f.dynamicUp ? '↑' : '';
+    const body = `${attr}${up}${shareSuffix}`;
     return checked ? `~~${body}~~` : body;
   }
-  const val = `${f.value ?? 'val'}${shareSuffix}`;
+  const val = `${f.value ?? 'val'}${f.dynamicUp ? '↑' : ''}${shareSuffix}`;
   return formatFeature({
     attr,
     valuation: 'valued',
@@ -575,6 +891,26 @@ export interface AgreeArrowPlan {
   to: DNode;
   failed: boolean;
   label?: string;
+}
+
+export interface AgreeReport {
+  status: AgreeResult['status'];
+  agreedCount: number;
+  failedCount: number;
+  steps: AgreeStep[];
+  warnings: string[];
+  error?: string;
+}
+
+export function toAgreeReport(res: AgreeResult): AgreeReport {
+  return {
+    status: res.status,
+    agreedCount: res.agreedCount,
+    failedCount: res.failedCount,
+    steps: res.steps,
+    warnings: res.warnings,
+    ...(res.error ? { error: res.error } : {}),
+  };
 }
 
 export interface AgreeResult {
@@ -736,7 +1072,7 @@ function nodeCaseTier(st: NodeState): CaseTier | undefined {
 }
 
 function isGoalActive(st: NodeState, s: AgreeSettings): boolean {
-  if (s.locus === 'postsyntactic' || s.activityCondition === 'inactive-ok') return true;
+  if (s.locus === 'postsyntactic' || s.valuationMechanism === 'form-copy' || s.activityCondition === 'inactive-ok') return true;
   const cf = st.feats.find((f) => f.family === 'case');
   if (!cf) return true; // No Case feature specified: treat as active in toy trees
   if (!cf.valued && !cf.checked) return true;
@@ -751,17 +1087,10 @@ function matchesCaseDiscrim(st: NodeState, s: AgreeSettings): boolean {
   return tier === 'unmarked' || tier === 'dependent';
 }
 
-function isPrivativeAbsent(f: ParsedAgreeFeat, s: AgreeSettings): boolean {
-  if (!f.valued) return false;
-  if (s.featureGeometry === 'hybrid-nevins2011' && f.family === 'number' && f.number === 'SG') return true;
-  if (s.featureGeometry === 'privative-geometry' && s.thirdPersonRep === 'absent' && f.family === 'person' && f.person === 3) return true;
-  return false;
-}
-
 function isGoalEligibleFeature(f: ParsedAgreeFeat, s: AgreeSettings): boolean {
   if (f.checked) return false;
-  if (s.interpretabilityLink === 'biconditional' && !f.interpretable && f.family !== 'case') return false;
-  return (f.valued || s.valuationMechanism === 'sharing') && !isPrivativeAbsent(f, s);
+  if (s.valuationMechanism !== 'form-copy' && s.interpretabilityLink === 'biconditional' && !f.interpretable && f.family !== 'case') return false;
+  return f.valued || s.valuationMechanism === 'sharing';
 }
 
 function nodeMatchesFamily(g: NodeState, probe: ParsedAgreeFeat, s: AgreeSettings): ParsedAgreeFeat | null {
@@ -784,15 +1113,15 @@ function nodeMatchesFamily(g: NodeState, probe: ParsedAgreeFeat, s: AgreeSetting
   if (probe.family === 'person' || probe.family === 'number' || probe.family === 'gender') {
     const phi = g.feats.find((f) => f.family === 'phi' && f.valued && isGoalEligibleFeature(f, s));
     if (phi) {
-      if (probe.family === 'person' && phi.person !== undefined && !(s.featureGeometry === 'privative-geometry' && s.thirdPersonRep === 'absent' && phi.person === 3)) return phi;
-      if (probe.family === 'number' && phi.number !== undefined && !(s.featureGeometry === 'hybrid-nevins2011' && phi.number === 'SG')) return phi;
+      if (probe.family === 'person' && phi.person !== undefined) return phi;
+      if (probe.family === 'number' && phi.number !== undefined) return phi;
       if (probe.family === 'gender' && phi.gender !== undefined) return phi;
     }
   }
   return null;
 }
 
-function extractPhiFromState(g: NodeState, s: AgreeSettings): { person?: 1 | 2 | 3; number?: 'SG' | 'DU' | 'PL'; gender?: string } {
+function extractPhiFromState(g: NodeState, _s?: AgreeSettings): { person?: 1 | 2 | 3; number?: 'SG' | 'DU' | 'PL'; gender?: string } {
   const out: { person?: 1 | 2 | 3; number?: 'SG' | 'DU' | 'PL'; gender?: string } = {};
   let signPart: '+' | '-' | undefined;
   let signAuth: '+' | '-' | undefined;
@@ -830,14 +1159,6 @@ function extractPhiFromState(g: NodeState, s: AgreeSettings): { person?: 1 | 2 |
       out.person = 3;
     }
   }
-  // Privative / hybrid ontologies: absent 3rd person or singular number
-  if (out.person === 3 && (s.featureGeometry === 'privative-geometry' && s.thirdPersonRep === 'absent')) {
-    delete out.person;
-  }
-  if (out.number === 'SG' && s.featureGeometry === 'hybrid-nevins2011') {
-    // Singular is syntactically absent in Nevins (2011)
-    delete out.number;
-  }
   return out;
 }
 
@@ -858,7 +1179,7 @@ function satisfiesSat(g: NodeState, satTokens: string[], s: AgreeSettings): bool
       if (comps.person === 2) return true;
     } else if (t === 'PL' || t === 'PLURAL') {
       if (comps.number === 'PL') return true;
-    } else if (t === 'PHI' || t === 'φ') {
+    } else if (t === 'PHI' || t === 'φ' || t === 'Φ') {
       if (comps.person !== undefined || comps.number !== undefined || comps.gender !== undefined) return true;
     } else if (g.feats.some((f) => f.valued && f.normAttr.toUpperCase() === t)) {
       return true;
@@ -867,13 +1188,13 @@ function satisfiesSat(g: NodeState, satTokens: string[], s: AgreeSettings): bool
   return false;
 }
 
-/** Check whether a goal matches an Interaction & Satisfaction probe's INT specification. */
-function matchesInt(g: NodeState, probe: ParsedAgreeFeat, s: AgreeSettings): boolean {
-  if (!probe.intSpec || !probe.intSpec.length) return !!nodeMatchesFamily(g, probe, s);
+/** Check whether a goal matches an Interaction & Satisfaction probe's current INT specification. */
+function matchesIntTokens(g: NodeState, probe: ParsedAgreeFeat, intTokens: string[] | undefined, s: AgreeSettings): boolean {
+  if (!intTokens || !intTokens.length) return !!nodeMatchesFamily(g, probe, s);
   const comps = extractPhiFromState(g, s);
-  for (const tok of probe.intSpec) {
+  for (const tok of intTokens) {
     const t = tok.toUpperCase();
-    if (t === 'PHI' || t === 'φ') {
+    if (t === 'PHI' || t === 'φ' || t === 'Φ') {
       if (comps.person !== undefined || comps.number !== undefined || comps.gender !== undefined) return true;
     } else if (t === 'PART' || t === 'PARTICIPANT') {
       if (comps.person === 1 || comps.person === 2) return true;
@@ -887,50 +1208,123 @@ function matchesInt(g: NodeState, probe: ParsedAgreeFeat, s: AgreeSettings): boo
       if (comps.number !== undefined) return true;
     } else if (t === 'GEN' || t === 'GENDER') {
       if (comps.gender !== undefined) return true;
-    } else if (g.feats.some((f) => f.valued && !isPrivativeAbsent(f, s) && f.normAttr.toUpperCase() === t)) {
+    } else if (g.feats.some((f) => f.valued && f.normAttr.toUpperCase() === t)) {
       return true;
     }
   }
   return false;
 }
 
-/** Initial unsatisfied feature segments for an articulated probe (Béjar & Rezac 2009; Coon & Keine 2021). */
-function initialArticulatedSegments(probe: ParsedAgreeFeat, s: AgreeSettings): Set<string> {
-  if (s.featureGeometry === 'flat') {
-    return new Set([probe.family === 'phi' ? 'PHI' : probe.normAttr.toUpperCase()]);
+const PERSON_INT_RANK: Record<string, number> = {
+  PHI: 1,
+  φ: 1,
+  Φ: 1,
+  PART: 2,
+  PARTICIPANT: 2,
+  SPKR: 3,
+  SPEAKER: 3,
+  AUTH: 3,
+  '1': 3,
+};
+
+/** Compute geometric-closure dynamic interaction narrowing triggered by `gState` (Deal 2024 §5.2; Deal 2025 ex. 30). */
+function dynamicNarrowForGoal(gState: NodeState, s: AgreeSettings): string[] | null {
+  const active = new Set(parseDynamicInteraction(s.dynamicInteraction));
+  const triggered: string[] = [];
+  const add = (tok: string) => {
+    if (!triggered.includes(tok)) triggered.push(tok);
+  };
+  // 1. Target-side ↑ markers on the goal's features are ALWAYS active in I&S mode (Deal 2025 ex. 30)
+  for (const f of gState.feats) {
+    if (!f.dynamicUp) continue;
+    const na = f.normAttr;
+    if (na === 'spkr' || na === 'speaker' || na === 'auth' || na === 'author') add('SPKR');
+    else if (na === 'part' || na === 'participant') add('PART');
+    else if (na === 'pl' || na === 'plural') add('PL');
+    else if (f.family === 'phi' || f.family === 'person') {
+      if (f.person === 1) add('SPKR');
+      else if (f.person === 2) add('PART');
+      else if (f.number === 'PL') add('PL');
+    } else if (f.family === 'number' && f.number === 'PL') {
+      add('PL');
+    } else {
+      add(na.toUpperCase());
+    }
+  }
+  // 2. Grammar-wide dynamic interaction feature list (built-in + custom tokens)
+  if (active.size > 0) {
+    const comps = extractPhiFromState(gState, s);
+    for (const tok of active) {
+      if (tok === 'spkr' && comps.person === 1) add('SPKR');
+      else if (tok === 'part' && (comps.person === 1 || comps.person === 2)) add('PART');
+      else if (tok === 'pl' && comps.number === 'PL') add('PL');
+      else if (
+        tok !== 'spkr' &&
+        tok !== 'part' &&
+        tok !== 'pl' &&
+        gState.feats.some((f) => (f.valued || f.spec.valuation === 'unspecified') && f.normAttr.toLowerCase() === tok)
+      ) {
+        add(tok.toUpperCase());
+      }
+    }
+  }
+  if (!triggered.length) return null;
+  // Within person geometry, SPKR strictly entails PART (keep most specific)
+  if (triggered.includes('SPKR') && triggered.includes('PART')) {
+    return triggered.filter((t) => t !== 'PART');
+  }
+  return triggered;
+}
+
+/** Monotonically narrow an I&S probe's active INT specification (never widen person geometry). */
+function narrowIntSpec(current: string[] | undefined, incoming: string[]): string[] {
+  if (!current || !current.length) return incoming;
+  const curPersonRank = Math.max(0, ...current.map((t) => PERSON_INT_RANK[t.toUpperCase()] ?? 0));
+  const incPersonRank = Math.max(0, ...incoming.map((t) => PERSON_INT_RANK[t.toUpperCase()] ?? 0));
+  if (curPersonRank > 0 && incPersonRank > 0 && incPersonRank < curPersonRank) {
+    return current;
+  }
+  return incoming;
+}
+
+/** Initial unsatisfied feature segments for an articulated probe (Béjar & Rezac 2009; Coon & Keine 2021; Hammerly 2024). */
+function initialArticulatedSegments(probe: ParsedAgreeFeat, _s?: AgreeSettings): Set<string> {
+  if (probe.articulated?.length) {
+    return new Set(probe.articulated);
   }
   if (probe.family === 'phi' || probe.family === 'person') {
-    const absent3 = s.featureGeometry === 'privative-geometry' && s.thirdPersonRep === 'absent';
-    return new Set(absent3 ? ['PART', 'SPKR'] : ['PHI', 'PART', 'SPKR']);
+    return new Set(['PHI', 'PART', 'SPKR']);
   }
   if (probe.family === 'number') {
-    return new Set(s.featureGeometry === 'hybrid-nevins2011' ? ['PL'] : ['NUM', 'PL']);
+    return new Set(['NUM', 'PL']);
   }
   return new Set([probe.normAttr.toUpperCase()]);
 }
 
-/** Segments entailed by a goal's syntactically active feature geometry. */
+/** Segments entailed by a goal's syntactically active feature bundle (auto-detected from the goal itself). */
 function entailedSegments(g: NodeState, probe: ParsedAgreeFeat, s: AgreeSettings): Set<string> {
   const segs = new Set<string>();
   const comps = extractPhiFromState(g, s);
-  if (s.featureGeometry === 'flat') {
-    if (nodeMatchesFamily(g, probe, s)) {
-      segs.add(probe.family === 'phi' ? 'PHI' : probe.normAttr.toUpperCase());
-    }
-    return segs;
-  }
   if (probe.family === 'phi' || probe.family === 'person') {
     if (comps.person === 1) { segs.add('PHI'); segs.add('PART'); segs.add('SPKR'); }
-    else if (comps.person === 2) { segs.add('PHI'); segs.add('PART'); }
+    else if (comps.person === 2) { segs.add('PHI'); segs.add('PART'); segs.add('ADDR'); }
     else if (comps.person === 3) { segs.add('PHI'); }
     else if (probe.family === 'phi' && (comps.number !== undefined || comps.gender !== undefined)) {
       segs.add('PHI');
+    }
+    if (probe.family === 'phi' && (comps.number === 'PL' || comps.number === 'DU')) {
+      segs.add('PL');
+      segs.add('NUM');
+    }
+    // Also expose any explicit non-φ attributes on the goal (e.g. ANIM, TOP) for custom articulated probes
+    for (const f of g.feats) {
+      if (f.valued && !f.checked) segs.add(f.normAttr.toUpperCase());
     }
     return segs;
   }
   if (probe.family === 'number') {
     if (comps.number === 'PL' || comps.number === 'DU') { segs.add('NUM'); segs.add('PL'); }
-    else if (comps.number === 'SG' && s.featureGeometry !== 'hybrid-nevins2011') { segs.add('NUM'); }
+    else if (comps.number === 'SG') { segs.add('NUM'); }
     return segs;
   }
   if (nodeMatchesFamily(g, probe, s)) segs.add(probe.normAttr.toUpperCase());
@@ -940,17 +1334,17 @@ function entailedSegments(g: NodeState, probe: ParsedAgreeFeat, s: AgreeSettings
 /** True when an ineligible goal bears a syntactically present feature in `probe`'s exact feature class. */
 function bearsMatchingClassFeature(g: NodeState, probe: ParsedAgreeFeat, s: AgreeSettings): boolean {
   if (probe.family === 'phi') {
-    return g.feats.some((f) => (f.family === 'phi' || f.family === 'person' || f.family === 'number' || f.family === 'gender') && !isPrivativeAbsent(f, s));
+    return g.feats.some((f) => f.family === 'phi' || f.family === 'person' || f.family === 'number' || f.family === 'gender');
   }
   if (probe.family === 'person' || probe.family === 'number' || probe.family === 'gender') {
-    const hasExact = g.feats.some((f) => f.family === probe.family && !isPrivativeAbsent(f, s));
+    const hasExact = g.feats.some((f) => f.family === probe.family);
     if (hasExact) return true;
     const comps = extractPhiFromState(g, s);
     if (probe.family === 'person') return comps.person !== undefined;
     if (probe.family === 'number') return comps.number !== undefined;
     return comps.gender !== undefined;
   }
-  return g.feats.some((f) => f.family === probe.family && (probe.family !== 'other' || f.normAttr === probe.normAttr) && !isPrivativeAbsent(f, s));
+  return g.feats.some((f) => f.family === probe.family && (probe.family !== 'other' || f.normAttr === probe.normAttr));
 }
 
 function featureRankScore(comps: { person?: 1 | 2 | 3; number?: 'SG' | 'DU' | 'PL'; gender?: string }): number {
@@ -962,15 +1356,6 @@ function featureRankScore(comps: { person?: 1 | 2 | 3; number?: 'SG' | 'DU' | 'P
   else if (comps.number === 'DU') sc += 5;
   else if (comps.number === 'SG') sc += 1;
   return sc;
-}
-
-function defaultSatTokens(s: AgreeSettings): string[] {
-  switch (s.defaultSatisfaction) {
-    case 'participant': return ['PART'];
-    case 'speaker': return ['SPKR'];
-    case 'plural': return ['PL'];
-    case 'insatiable': return ['INSATIABLE'];
-  }
 }
 
 function nodeTag(n: DNode): string {
@@ -1022,11 +1407,40 @@ function isChainCopyVisible(
   return occ === 1;
 }
 
-function isProbeFeature(f: ParsedAgreeFeat, s: AgreeSettings): boolean {
+function isFunctionalHeadForFormCopy(n: DNode): boolean {
+  if (analyseLabel(n.label).level !== 0) return false;
+  const c = normCat(n);
+  return !/^(D|DP|N|NP|n|nP|φ|φP|phi|phiP|Cl|ClP|K|KP|P|PP)$/i.test(c);
+}
+
+function isHeadLeafContainer(n: DNode): boolean {
+  return n.kind === 'phrase' && n.children.every((c) => c.kind === 'leaf') && analyseLabel(n.label).level === 0;
+}
+
+function findHeadChild(n: DNode): DNode | null {
+  if (isHeadLeafContainer(n)) return n;
+  return n.children.find(isHeadLeafContainer) ?? null;
+}
+
+function isDefectiveGoalNode(gNode: DNode, gState: NodeState, pf: ParsedAgreeFeat, s: AgreeSettings): boolean {
+  if (s.defectiveGoals !== 'incorporate' || s.locus === 'postsyntactic') return false;
+  const cat = normCat(gNode);
+  const hasClMarker = gState.feats.some((f) => /^(cl|clitic|def|defective)$/i.test(f.normAttr));
+  const isBareNominal = /^(φ|φP|phi|phiP|Cl|ClP|n|nP|N|NP)$/i.test(cat);
+  if (!isBareNominal && !hasClMarker) return false;
+  return !!nodeMatchesFamily(gState, pf, s);
+}
+
+function isProbeFeature(f: ParsedAgreeFeat, s: AgreeSettings, pNode?: DNode): boolean {
   if (f.moveTrigger) return false;
   if (f.checked) return false;
   if (f.family === 'case' && s.direction !== 'upward' && s.valuationMechanism !== 'sharing') {
     return false;
+  }
+  if (s.valuationMechanism === 'form-copy') {
+    if (!f.valued) return true;
+    const isPhi = f.family === 'phi' || f.family === 'person' || f.family === 'number' || f.family === 'gender';
+    return isPhi && !!pNode && isFunctionalHeadForFormCopy(pNode);
   }
   if (s.interpretabilityLink === 'biconditional') {
     return !f.valued && !f.interpretable;
@@ -1113,11 +1527,43 @@ export function runAgree(
   const linearMap = getLinearOrder(dtree);
   const phases = parsePhaseSet(s.phaseHeads);
   const arrows: AgreeArrowPlan[] = [];
+  const remergeArrows: { from: DNode; to: DNode }[] = [];
   const steps: AgreeStep[] = [];
   const warnings: string[] = [];
   let crashed = false;
   let defaulted = false;
   let nextShareIdx = 1;
+
+  const unifyShareIndices = (keepIdx: number, dropIdx: number) => {
+    if (keepIdx === dropIdx) return;
+    for (const st of states.values()) {
+      for (const f of st.feats) {
+        if (f.shareIndex === dropIdx) {
+          f.shareIndex = keepIdx;
+          st.dirty = true;
+        }
+      }
+    }
+  };
+
+  const propagateSharedValue = (idx: number, val: string) => {
+    const comps = parsePhiComponents(val);
+    for (const st of states.values()) {
+      for (const f of st.feats) {
+        if (f.shareIndex === idx && !f.valued) {
+          f.valued = true;
+          f.value = val;
+          if (comps.person !== undefined) f.person = comps.person;
+          if (comps.number !== undefined) f.number = comps.number;
+          if (comps.gender !== undefined) f.gender = comps.gender;
+          if (s.checkedMarking === 'strike-uninterpretable' && !f.interpretable) {
+            f.checked = true;
+          }
+          st.dirty = true;
+        }
+      }
+    }
+  };
 
   // Highest (pronounced, occ === 1) copy of each chain for PF linearization (Marušič et al. 2015)
   const chainHighestNode = new Map<string, DNode>();
@@ -1126,14 +1572,101 @@ export function runAgree(
       chainHighestNode.set(n.chainRef.id, n);
     }
   }
-  // Whether any node in the tree specifies gender (controls whether split φ emits a gender sub-probe)
-  const treeHasGender = dtree.nodes.some((n) => {
-    const st = states.get(n);
-    return !!st?.feats.some((f) => f.gender !== undefined || f.family === 'gender');
-  });
 
   // For Bjorkman & Zeijlstra (2019): upward checking records accessible pairs (higher -> lower)
   const accessibleDown = new Map<DNode, DNode[]>();
+  // For Poole (2024): Principle of Minimal Compliance (PMC) ignores previous goals of the same head
+  const pmcIgnoredByHead = new Map<DNode, Set<DNode>>();
+  const headAgreedGoals = new Map<DNode, DNode[]>();
+  // For Roberts (2010) / den Dikken & Dékány (2021): defective-goal cliticization / incorporation
+  const defectiveIncorps: { probeNode: DNode; goalNode: DNode; headTarget: DNode | null }[] = [];
+  const defectiveGoalsSeen = new Set<string>();
+  const recordDefectiveIncorp = (probeNode: DNode, goalNode: DNode, gState: NodeState, pf: ParsedAgreeFeat) => {
+    if (!isDefectiveGoalNode(goalNode, gState, pf, s)) return false;
+    const key = `${probeNode.key}->${goalNode.key}`;
+    if (defectiveGoalsSeen.has(key)) return true;
+    defectiveGoalsSeen.add(key);
+    defectiveIncorps.push({ probeNode, goalNode, headTarget: findHeadChild(goalNode) });
+    steps.push({
+      probe: nodeTag(probeNode),
+      feature: pf.spec.attr,
+      goal: nodeTag(goalNode),
+      outcome: 'agreed',
+      detail: `Defective goal ${nodeTag(goalNode)} incorporated onto ${nodeTag(probeNode)} (F(G) ⊂ F(P), Roberts 2010; den Dikken & Dékány 2021)`,
+    });
+    return true;
+  };
+  // For automatic EPP movement to Spec,HP when an EPP-bearing head agrees
+  const eppMoves: { headNode: DNode; goalNode: DNode; eppFeat: ParsedAgreeFeat }[] = [];
+  const eppMovedHeads = new Set<DNode>();
+
+  const findMaxProjection = (headNode: DNode): DNode | null => {
+    const parent = headNode.parents[0];
+    if (!parent) return null;
+    if (
+      analyseLabel(parent.label).level === 1 &&
+      parent.parents[0] &&
+      analyseLabel(parent.parents[0].label).cat === analyseLabel(headNode.label).cat
+    ) {
+      return parent.parents[0];
+    }
+    return parent;
+  };
+
+  const canEppMove = (headNode: DNode, goalNode: DNode): boolean => {
+    if (s.locus === 'postsyntactic' || goalNode.kind !== 'phrase' || goalNode === headNode) return false;
+    // Roberts (2010, p. 5): defective goals incorporate onto the probe head and cannot satisfy XP-EPP
+    if (s.defectiveGoals === 'incorporate') {
+      const gSt = states.get(goalNode);
+      const pSt = states.get(headNode);
+      const pf = pSt?.feats.find((f) => f.family === 'phi' || f.family === 'person' || f.family === 'number');
+      if (gSt && pf && isDefectiveGoalNode(goalNode, gSt, pf, s)) return false;
+    }
+    const hp = findMaxProjection(headNode);
+    if (!hp) return false;
+    if (!isDominatedBy(goalNode, hp) || isDominatedBy(headNode, goalNode)) return false;
+    if (goalNode.parents[0] === hp) return false;
+    // Never extract from an existing specifier of HP
+    const hpInfo = analyseLabel(hp.label);
+    for (const ch of hp.children) {
+      if (isSpecChild(ch, hp) && isDominatedBy(goalNode, ch)) return false;
+      if (ch.kind === 'phrase' && ch !== goalNode && isDominatedBy(goalNode, ch)) {
+        const chInfo = analyseLabel(ch.label);
+        if (chInfo.cat !== hpInfo.cat && hp.children.length >= 2 && ch === hp.children[0] && !isHeadOf(ch, hp)) {
+          return false;
+        }
+      }
+    }
+    // Never re-move a chain that already has an occurrence as Spec,HP or outside HP
+    if (goalNode.chainRef) {
+      for (const n of dtree.nodes) {
+        if (n.chainRef?.id === goalNode.chainRef.id && (n.parents[0] === hp || !isDominatedBy(n, hp))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  const maybeScheduleEppMove = (headNode: DNode, headState: NodeState, candidateGoals: DNode[]) => {
+    if (eppMovedHeads.has(headNode)) return;
+    const eppFeat = headState.feats.find((f) => f.moveTrigger === 'final' && !f.checked);
+    if (!eppFeat) return;
+    const target = candidateGoals.find((g) => canEppMove(headNode, g));
+    if (!target) return;
+    eppMovedHeads.add(headNode);
+    eppFeat.checked = s.checkedMarking === 'strike-uninterpretable';
+    headState.dirty = true;
+    eppMoves.push({ headNode, goalNode: target, eppFeat });
+    const hp = findMaxProjection(headNode);
+    steps.push({
+      probe: nodeTag(headNode),
+      feature: eppFeat.spec.attr,
+      goal: nodeTag(target),
+      outcome: 'agreed',
+      detail: `EPP moved ${nodeTag(target)} to Spec,${hp ? normCat(hp) : 'HP'} (Agree arrow stays on lower copy)`,
+    });
+  };
 
   // Bottom-up probe ordering: deepest first, right-to-left on ties
   const orderedNodes = [...dtree.nodes]
@@ -1148,6 +1681,12 @@ export function runAgree(
       existing.label = `${existing.label}, ${label}`;
     } else if (label && !existing.label) {
       existing.label = label;
+    }
+  };
+
+  const addRemergeArrow = (from: DNode, to: DNode) => {
+    if (!remergeArrows.some((x) => x.from === from && x.to === to)) {
+      remergeArrows.push({ from, to });
     }
   };
 
@@ -1174,6 +1713,10 @@ export function runAgree(
 
     // Head and specifier edge of phase HP remain accessible under PIC1 & PIC2
     if (isHeadOf(node, parent) || isSpecifierOf(node, parent)) return null;
+    // Allow descending along bar-level projections of the phase head so multiple specifiers stay at the edge
+    const nodeInfo = analyseLabel(node.label);
+    const parentInfo = analyseLabel(parent.label);
+    if (nodeInfo.level === 1 && nodeInfo.cat === parentInfo.cat) return null;
 
     if (s.locality === 'pic1') {
       // PIC1: complement of phase head H is inaccessible immediately outside HP
@@ -1225,7 +1768,7 @@ export function runAgree(
     const recordCandidate = (n: DNode) => {
       if (!isChainCopyVisible(n, probeNode, chainMaxOcc, states, s)) return;
       cands.push(n);
-      if (s.searchOrder === 'equidistant-specs') {
+      if (s.equidistantSpecs !== 'strict') {
         const proj = eqProjectionOf(n);
         if (proj) eqGroups.set(n, proj);
       }
@@ -1251,7 +1794,7 @@ export function runAgree(
       };
       for (const r of startRoots) dfs(r, r.parents[0] ? [r.parents[0]] : [], false);
     } else {
-      // BFS (default) or equidistant-specs
+      // BFS (Minimal Search)
       const queue: { n: DNode; ancs: DNode[]; inSpec: boolean }[] = startRoots.map((r) => ({
         n: r,
         ancs: r.parents[0] ? [r.parents[0]] : [],
@@ -1271,7 +1814,7 @@ export function runAgree(
           for (const ch of n.children) pushBlocked(ch, 'Specifier island (CED)');
           continue;
         }
-        if (s.searchOrder === 'equidistant-specs') {
+        if (s.equidistantSpecs !== 'strict') {
           const specs = n.children.filter((ch) => isSpecChild(ch, n));
           const rest = n.children.filter((ch) => !specs.includes(ch));
           for (const ch of [...specs, ...rest]) {
@@ -1418,21 +1961,118 @@ export function runAgree(
     }
   }
 
-  // Case reflex helper (Chomsky 2001): prefers explicit Case feature on the probe head itself
+  const caseCfg = getCaseConfig(s.caseAssignment);
+  const unmarkedCaseLabel = caseCfg.erg !== 'off' && caseCfg.acc === 'off' ? 'ABS' : 'NOM';
+
+  const maximalProjOf = (h: DNode): DNode => {
+    const hCat = analyseLabel(h.label).cat;
+    let cur = h;
+    while (cur.parents[0]) {
+      const p = cur.parents[0];
+      const pInfo = analyseLabel(p.label);
+      if (pInfo.cat === hCat && (pInfo.level === 1 || pInfo.level === 'P')) {
+        cur = p;
+        if (pInfo.level === 'P') break;
+      } else {
+        break;
+      }
+    }
+    return cur;
+  };
+
+  // Dependent Case as Agree helper (pure head-based 2nd-goal assignment: T→ACC, v→ERG, V/Appl→DAT)
+  const resolveDependentCaseValue = (probeNode: DNode): string | undefined => {
+    const pState = states.get(probeNode);
+    const probeCase = pState?.feats.find((f) => f.family === 'case' && f.valued && f.value)?.value;
+    if (probeCase) return probeCase;
+    const pRawCat = normCat(probeNode);
+    const pUpper = pRawCat.toUpperCase();
+    if ((pUpper === 'T' || pUpper === 'INFL' || pUpper === 'I' || pUpper === 'C') && caseCfg.acc === 'acc-dep') {
+      return 'ACC';
+    }
+    if ((pRawCat === 'v' || /^voice$/i.test(pRawCat)) && caseCfg.erg === 'erg-dep') {
+      return 'ERG';
+    }
+    if ((pRawCat === 'V' || /^appl$/i.test(pRawCat)) && caseCfg.dat === 'dat-dep') {
+      return 'DAT';
+    }
+    return undefined;
+  };
+
+  const assignDependentCaseToGoal = (
+    probeNode: DNode,
+    firstGoal: DNode,
+    secondGoalState: NodeState,
+    reason: string,
+  ): boolean => {
+    if (s.locus === 'postsyntactic') return false;
+    const val = resolveDependentCaseValue(probeNode);
+    if (!val) return false;
+    const cf = secondGoalState.feats.find((f) => f.family === 'case' && !f.valued);
+    if (cf) {
+      cf.valued = true;
+      cf.value = val;
+      cf.caseVal = val;
+      cf.caseTier = classifyCase(val).caseTier;
+      cf.checked = s.checkedMarking === 'strike-uninterpretable';
+      secondGoalState.dirty = true;
+    } else if (!secondGoalState.feats.some((f) => f.family === 'case')) {
+      const parsedCase = parseAgreeFeat(parseFeature(`Case: ${val}`), secondGoalState.feats.length);
+      secondGoalState.feats.push(parsedCase);
+      secondGoalState.dirty = true;
+    } else {
+      return false;
+    }
+    steps.push({
+      probe: nodeTag(probeNode),
+      feature: 'Case',
+      goal: nodeTag(secondGoalState.node),
+      outcome: 'agreed',
+      detail: `Dependent case ${val} assigned to ${nodeTag(secondGoalState.node)} after ${nodeTag(firstGoal)} — ${reason}`,
+    });
+    return true;
+  };
+
+  // Structural Agree case reflex helper: prefers explicit Case feature on the probe head itself
   const applyCaseReflex = (probeNode: DNode, goalState: NodeState) => {
-    if (s.caseAssignment !== 'agree-reflex' || s.locus === 'postsyntactic') return;
+    const hasNom = caseCfg.nom === 'nom-agree';
+    const hasAcc = caseCfg.acc === 'acc-v';
+    const hasErg = caseCfg.erg === 'erg-v';
+    const hasDat = caseCfg.dat === 'dat-appl';
+    if ((!hasNom && !hasAcc && !hasErg && !hasDat) || s.locus === 'postsyntactic') return;
     const cf = goalState.feats.find((f) => f.family === 'case' && !f.valued);
     if (!cf) return;
     const pState = states.get(probeNode);
     const probeCase = pState?.feats.find((f) => f.family === 'case' && f.valued && f.value)?.value;
-    const pCat = normCat(probeNode).toUpperCase();
-    const val =
-      probeCase ??
-      (pCat === 'T' || pCat === 'INFL' || pCat === 'I' || pCat === 'C'
-        ? 'NOM'
-        : pCat === 'V' || pCat === 'VOICE' || pCat === 'APPL'
-          ? 'ACC'
-          : undefined);
+    const rawCat = normCat(probeNode);
+    const pCat = rawCat.toUpperCase();
+    const isNomHead = pCat === 'T' || pCat === 'INFL' || pCat === 'I' || pCat === 'C';
+    const isVHead = rawCat === 'v' || /^voice$/i.test(rawCat);
+    const isApplHead = /^appl$/i.test(rawCat);
+    const isInSpec = isVHead && isSpecifierOf(goalState.node, maximalProjOf(probeNode));
+    let val: string | undefined;
+    if (probeCase) {
+      const upperCase = probeCase.toUpperCase();
+      if (upperCase === 'NOM' || upperCase === 'ABS') {
+        if (hasNom) val = probeCase;
+      } else if (upperCase === 'ACC') {
+        if (hasAcc && !isInSpec) val = probeCase;
+      } else if (upperCase === 'ERG') {
+        if (hasErg) val = probeCase;
+      } else if (upperCase === 'DAT') {
+        if (hasDat) val = probeCase;
+      } else {
+        val = probeCase;
+      }
+    } else if (isNomHead && hasNom) {
+      val = unmarkedCaseLabel;
+    } else if (isVHead && hasAcc && !isInSpec) {
+      val = 'ACC';
+    } else if (isVHead && hasErg && isInSpec) {
+      val = 'ERG';
+    } else if (isApplHead && hasDat) {
+      val = 'DAT';
+    }
     if (!val) return;
     cf.valued = true;
     cf.value = val;
@@ -1510,7 +2150,7 @@ export function runAgree(
     }
 
     const hasEquidistantEligible = (candIdx: number): boolean => {
-      if (s.searchOrder !== 'equidistant-specs') return false;
+      if (s.equidistantSpecs === 'strict') return false;
       const grp = eqGroups.get(cands[candIdx]);
       if (!grp) return false;
       for (let j = candIdx + 1; j < cands.length; j++) {
@@ -1528,10 +2168,53 @@ export function runAgree(
     let stoppedByDefective: { node: DNode; reason: string } | null = null;
     const seenChains = new Set<string>();
     const articulatedRemaining = s.probeModel === 'articulated' ? initialArticulatedSegments(pf, s) : null;
+    const artOp: ArticulatedLogic = pf.articulatedOp ?? 'conjunctive';
+    const deactMode: ArticulatedDeactivation = pf.deactSpec ?? s.articulatedDeactivation;
+    const goalRes: MultiGoalResolution = pf.resSpec ?? 'separate';
+    const bestMatchSkipped = new Set<DNode>();
+    let bestMatchUsed = false;
+    let activeIntSpec: string[] | undefined = pf.intSpec;
+    const dynamicUpdates: string[] = [];
+    let satHaltedBefore: DNode[] = [];
+    const pmcIgnored = s.multiProbeBehavior === 'ordered-pmc' ? pmcIgnoredByHead.get(pNode) : undefined;
 
     for (let candIdx = 0; candIdx < cands.length; candIdx++) {
       const cand = cands[candIdx];
       if (cand.chainRef && seenChains.has(cand.chainRef.id)) continue;
+      if (pmcIgnored?.has(cand)) continue;
+      if (bestMatchSkipped.has(cand)) continue;
+
+      // Hammerly (2024) Best Match across equidistant specifiers of the same head
+      if (articulatedRemaining && s.equidistantSpecs === 'best-match') {
+        const grp = eqGroups.get(cand);
+        if (grp) {
+          const groupCands = cands.slice(candIdx).filter((x) => {
+            if (eqGroups.get(x) !== grp) return false;
+            if (bestMatchSkipped.has(x)) return false;
+            if (x.chainRef && seenChains.has(x.chainRef.id)) return false;
+            if (pmcIgnored?.has(x)) return false;
+            const st = states.get(x)!;
+            return !!nodeMatchesFamily(st, pf, s) && isGoalActive(st, s) && matchesCaseDiscrim(st, s);
+          });
+          if (groupCands.length >= 2) {
+            const scored = groupCands.map((x) => ({
+              node: x,
+              score: [...entailedSegments(states.get(x)!, pf, s)].filter((seg) => articulatedRemaining.has(seg)).length,
+            }));
+            const maxScore = Math.max(...scored.map((it) => it.score));
+            if (maxScore > 0) {
+              for (const it of scored) {
+                if (it.score < maxScore) {
+                  bestMatchSkipped.add(it.node);
+                  bestMatchUsed = true;
+                }
+              }
+              if (bestMatchSkipped.has(cand)) continue;
+            }
+          }
+        }
+      }
+
       const gState = states.get(cand)!;
 
       // Check Upward interpretability restriction (Zeijlstra 2012)
@@ -1629,10 +2312,10 @@ export function runAgree(
 
       const matchFeat = nodeMatchesFamily(gState, pf, s);
 
-      // Interaction & Satisfaction (Deal 2024): dissociate INT (value copying) from SAT (search halt)
+      // Interaction & Satisfaction (Deal 2024): dissociate INT (value copying) from SAT (search halt); empty SAT = insatiable
       if (s.probeModel === 'interaction-satisfaction') {
-        const sat = pf.satSpec ?? defaultSatTokens(s);
-        const doesInt = matchesInt(gState, pf, s);
+        const sat = pf.satSpec ?? [];
+        const doesInt = matchesIntTokens(gState, pf, activeIntSpec, s);
         const doesSat = satisfiesSat(gState, sat, s);
         if (!doesInt && !doesSat) continue;
         const active = isGoalActive(gState, s);
@@ -1650,8 +2333,30 @@ export function runAgree(
         if (doesInt && matchFeat) {
           if (cand.chainRef) seenChains.add(cand.chainRef.id);
           matchedGoals.push({ node: cand, state: gState, feat: matchFeat });
+          const narrow = dynamicNarrowForGoal(gState, s);
+          if (narrow) {
+            const nextInt = narrowIntSpec(activeIntSpec, narrow);
+            const prevKey = (activeIntSpec ?? []).join('+');
+            const nextKey = nextInt.join('+');
+            if (nextKey !== prevKey) {
+              activeIntSpec = nextInt;
+              dynamicUpdates.push(`dynamic interaction updated INT → [${nextKey}]`);
+            }
+          }
         }
-        if (doesSat) break;
+        if (doesSat) {
+          satHaltedBefore = cands.slice(candIdx + 1).filter((other) => {
+            if (other.chainRef && (other.chainRef.id === cand.chainRef?.id || seenChains.has(other.chainRef.id))) return false;
+            const oState = states.get(other)!;
+            return (
+              matchesIntTokens(oState, pf, activeIntSpec, s) &&
+              !!nodeMatchesFamily(oState, pf, s) &&
+              isGoalActive(oState, s) &&
+              matchesCaseDiscrim(oState, s)
+            );
+          });
+          break;
+        }
         continue;
       }
 
@@ -1678,7 +2383,13 @@ export function runAgree(
 
       // Feature sharing accepts unvalued goal features too
       if (s.valuationMechanism === 'sharing' && !matchFeat.valued) {
-        const idx = pf.shareIndex ?? matchFeat.shareIndex ?? nextShareIdx++;
+        let idx: number;
+        if (pf.shareIndex !== undefined && matchFeat.shareIndex !== undefined) {
+          idx = Math.min(pf.shareIndex, matchFeat.shareIndex);
+          unifyShareIndices(idx, Math.max(pf.shareIndex, matchFeat.shareIndex));
+        } else {
+          idx = pf.shareIndex ?? matchFeat.shareIndex ?? nextShareIdx++;
+        }
         pf.shareIndex = idx;
         matchFeat.shareIndex = idx;
         pState.dirty = true;
@@ -1717,15 +2428,43 @@ export function runAgree(
         continue;
       }
 
-      // Articulated probe entailment check (Béjar & Rezac 2009; Coon & Keine 2021)
+      // Articulated probe entailment check (Béjar & Rezac 2009; Coon & Keine 2021; Hammerly 2024)
       if (articulatedRemaining) {
         const ent = entailedSegments(gState, pf, s);
         const hits = [...ent].filter((seg) => articulatedRemaining.has(seg));
         if (!hits.length) continue;
-        for (const seg of hits) articulatedRemaining.delete(seg);
         if (cand.chainRef) seenChains.add(cand.chainRef.id);
         matchedGoals.push({ node: cand, state: gState, feat: matchFeat });
-        if (articulatedRemaining.size === 0) break;
+
+        const curGrp = s.equidistantSpecs !== 'strict' ? eqGroups.get(cand) : undefined;
+        const hasTiedEqSibling =
+          !!curGrp &&
+          cands.slice(candIdx + 1).some((sib) => {
+            if (eqGroups.get(sib) !== curGrp) return false;
+            if (bestMatchSkipped.has(sib)) return false;
+            if (sib.chainRef && seenChains.has(sib.chainRef.id)) return false;
+            if (pmcIgnored?.has(sib)) return false;
+            const sst = states.get(sib)!;
+            if (!nodeMatchesFamily(sst, pf, s) || !isGoalActive(sst, s) || !matchesCaseDiscrim(sst, s)) return false;
+            return [...entailedSegments(sst, pf, s)].some((seg) => articulatedRemaining.has(seg));
+          });
+
+        if (artOp === 'disjunctive') {
+          if (!hasTiedEqSibling) break;
+          continue;
+        }
+        // Conjunctive articulated probe
+        if (hits.length === articulatedRemaining.size) {
+          if (!hasTiedEqSibling) {
+            articulatedRemaining.clear();
+            break;
+          }
+          continue;
+        }
+        // Partial match: some-is-enough deactivates matched segments; all-or-nothing keeps them active
+        if (deactMode === 'some-is-enough') {
+          for (const seg of hits) articulatedRemaining.delete(seg);
+        }
         continue;
       }
 
@@ -1737,8 +2476,10 @@ export function runAgree(
 
     // Check Nevins (2007/2011) Contiguous Agree & Matched Values under Multiple Agree
     if (s.probeModel === 'multiple' && s.multipleConstraints === 'contiguous-matched' && matchedGoals.length >= 2) {
-      const binaryPerson = s.featureGeometry === 'binary' || s.featureGeometry === 'hybrid-nevins2011';
-      if ((pf.family === 'phi' || pf.family === 'person') && binaryPerson) {
+      const hasBinaryPerson = matchedGoals.some((mg) =>
+        mg.state.feats.some((f) => f.spec.notation === 'sign' && (f.normAttr === 'part' || f.normAttr === 'participant' || f.normAttr === 'auth' || f.normAttr === 'author')),
+      );
+      if ((pf.family === 'phi' || pf.family === 'person') && hasBinaryPerson) {
         const persons = matchedGoals.map((mg) => extractPhiFromState(mg.state, s).person);
         const has3Then12 = persons.some((p, i) => p === 3 && persons.slice(i + 1).some((q) => q === 1 || q === 2));
         if (has3Then12) {
@@ -1780,8 +2521,9 @@ export function runAgree(
           }
         }
       }
-      // Full binary [±PL] (Nevins 2007 vs Nevins 2011): SG ([-PL]) interrupts Contiguous Agree before PL ([+PL])
-      if ((pf.family === 'phi' || pf.family === 'number') && s.featureGeometry === 'binary') {
+      // Explicit SG ([-PL] or iNum: SG) interrupts Contiguous Agree before PL ([+PL] or iNum: PL);
+      // if SG is omitted (privative number, Nevins 2011), there is no conflict.
+      if (pf.family === 'phi' || pf.family === 'number') {
         const nums = matchedGoals.map((mg) => extractPhiFromState(mg.state, s).number);
         const hasSgThenPl = nums.some((num, i) => num === 'SG' && nums.slice(i + 1).some((q) => q === 'PL'));
         if (hasSgThenPl) {
@@ -1795,7 +2537,7 @@ export function runAgree(
             feature: featLabel,
             goal: `${nodeTag(intervener)} > ${nodeTag(lowerPl)}`,
             outcome: 'pcc',
-            detail: 'Number Contiguous Agree violation: binary [-PL] (SG) interrupts before [+PL] (PL)',
+            detail: 'Number Contiguous Agree violation: explicit SG ([-PL]) interrupts before PL ([+PL])',
           });
           return { label: subLabel ?? '', family: pf.family, valued: false, status: 'crashed', goals: [], failedGoal: lowerPl };
         }
@@ -1928,7 +2670,99 @@ export function runAgree(
       return { label: subLabel ?? '', family: pf.family, valued: false, status: 'shared', goals: matchedGoals.map((m) => m.node) };
     }
 
-    if (nonShared.length >= 2 && s.multiGoalResolution === 'gluttony-crash') {
+    const formatGoalVal = (mg: (typeof nonShared)[number]): string => {
+      if (pf.family === 'person') {
+        const p = extractPhiFromState(mg.state, s).person;
+        return p ? String(p) : mg.feat.value ?? '3';
+      }
+      if (pf.family === 'number') {
+        return mg.resolvedVal ?? mg.conjNum ?? extractPhiFromState(mg.state, s).number ?? mg.feat.value ?? 'SG';
+      }
+      if (pf.family === 'gender') {
+        return mg.resolvedVal ?? extractPhiFromState(mg.state, s).gender ?? mg.feat.value ?? 'M';
+      }
+      if (pf.family === 'phi') {
+        const comps = extractPhiFromState(mg.state, s);
+        const hasComps = comps.person !== undefined || comps.number !== undefined || comps.gender !== undefined;
+        return mg.resolvedVal ?? (hasComps ? phiValueString(comps, mg.feat.value) : mg.feat.value ?? '3SG');
+      }
+      return mg.resolvedVal ?? mg.feat.value ?? phiValueString(extractPhiFromState(mg.state, s));
+    };
+
+    // Agree as Merge / Form Copy (Collins 2026; Roberts 2024): check identity of externally merged φ-copies
+    if (s.valuationMechanism === 'form-copy' && pf.valued) {
+      const mg = nonShared[0];
+      const probeCanon = phiValueString(parsePhiComponents(pf.value ?? ''), pf.value ?? '').toUpperCase();
+      const goalVal = formatGoalVal(mg);
+      const goalCanon = phiValueString(parsePhiComponents(goalVal), goalVal).toUpperCase();
+      if (probeCanon === goalCanon) {
+        let idx: number;
+        if (pf.shareIndex !== undefined && mg.feat.shareIndex !== undefined) {
+          idx = Math.min(pf.shareIndex, mg.feat.shareIndex);
+          unifyShareIndices(idx, Math.max(pf.shareIndex, mg.feat.shareIndex));
+        } else {
+          idx = pf.shareIndex ?? mg.feat.shareIndex ?? nextShareIdx++;
+        }
+        pf.shareIndex = idx;
+        if (mg.feat.index >= 0) {
+          mg.feat.shareIndex = idx;
+          mg.state.dirty = true;
+        }
+        pState.dirty = true;
+        if (!deferWrite) {
+          const inc = recordDefectiveIncorp(pNode, mg.node, mg.state, pf);
+          if (!inc) addRemergeArrow(mg.node, pNode);
+        }
+        steps.push({
+          probe: nodeTag(pNode),
+          feature: featLabel,
+          goal: nodeTag(mg.node),
+          outcome: 'shared',
+          detail: `Agree as Merge / Form Copy linked identical φ-copies ${pf.value}[${idx}] ↔ ${goalVal}[${idx}] (Roberts 2024; Collins 2026)`,
+        });
+        return { label: subLabel ?? '', family: pf.family, valued: true, value: pf.value, status: 'shared', goals: [mg.node] };
+      }
+      // Mismatch: fails Full Interpretation (*FI)
+      addArrow(pNode, mg.node, true, '*FI');
+      addNodeNote(pState, '*FI');
+      if (s.failureOutcome === 'crash') {
+        crashed = true;
+        steps.push({
+          probe: nodeTag(pNode),
+          feature: featLabel,
+          goal: nodeTag(mg.node),
+          outcome: 'failed',
+          detail: `Form Copy mismatch (${pf.value} ≠ ${goalVal}) — Full Interpretation violation (*FI)`,
+        });
+        return { label: subLabel ?? '', family: pf.family, valued: false, status: 'crashed', goals: [], failedGoal: mg.node };
+      }
+      if (s.failureOutcome === 'delete') {
+        if (!deferWrite) {
+          pf.checked = true;
+          pf.deleted = true;
+          pState.dirty = true;
+        }
+        steps.push({
+          probe: nodeTag(pNode),
+          feature: featLabel,
+          goal: nodeTag(mg.node),
+          outcome: 'deleted',
+          detail: `Form Copy mismatch (${pf.value} ≠ ${goalVal}) — copy deleted`,
+        });
+        return { label: subLabel ?? '', family: pf.family, valued: false, status: 'deleted', goals: [], failedGoal: mg.node };
+      }
+      defaulted = true;
+      steps.push({
+        probe: nodeTag(pNode),
+        feature: featLabel,
+        goal: nodeTag(mg.node),
+        outcome: 'defaulted',
+        detail: `Form Copy mismatch (${pf.value} ≠ ${goalVal}) — kept default ${pf.value} (*FI)`,
+      });
+      return { label: subLabel ?? '', family: pf.family, valued: true, value: pf.value, status: 'defaulted', goals: [], failedGoal: mg.node };
+    }
+
+    if (nonShared.length >= 2 && s.featureGluttony) {
       const vals = new Set(nonShared.map((mg) => mg.resolvedVal ?? phiValueString(extractPhiFromState(mg.state, s), mg.feat.value)));
       if (vals.size >= 2) {
         for (const mg of nonShared) addArrow(pNode, mg.node, true);
@@ -1947,39 +2781,14 @@ export function runAgree(
 
     let finalVal: string;
     if (nonShared.length === 1) {
-      const mg = nonShared[0];
-      if (pf.family === 'person') {
-        const p = extractPhiFromState(mg.state, s).person;
-        finalVal = p ? String(p) : mg.feat.value ?? '3';
-      } else if (pf.family === 'number') {
-        finalVal = mg.resolvedVal ?? mg.conjNum ?? extractPhiFromState(mg.state, s).number ?? mg.feat.value ?? 'SG';
-      } else if (pf.family === 'gender') {
-        finalVal = mg.resolvedVal ?? extractPhiFromState(mg.state, s).gender ?? mg.feat.value ?? 'M';
-      } else if (pf.family === 'phi') {
-        const comps = extractPhiFromState(mg.state, s);
-        const hasComps = comps.person !== undefined || comps.number !== undefined || comps.gender !== undefined;
-        finalVal = mg.resolvedVal ?? (hasComps ? phiValueString(comps, mg.feat.value) : mg.feat.value ?? '3SG');
-      } else {
-        finalVal = mg.resolvedVal ?? mg.feat.value ?? phiValueString(extractPhiFromState(mg.state, s));
-      }
-    } else if (s.multiGoalResolution === 'marked-wins') {
+      finalVal = formatGoalVal(nonShared[0]);
+    } else if (goalRes === 'separate') {
+      finalVal = nonShared.map(formatGoalVal).join(' + ');
+    } else if (goalRes === 'marked-wins') {
       const best = [...nonShared].sort(
         (a, b) => featureRankScore(extractPhiFromState(b.state, s)) - featureRankScore(extractPhiFromState(a.state, s)),
       )[0];
-      if (pf.family === 'person') {
-        const p = extractPhiFromState(best.state, s).person;
-        finalVal = p ? String(p) : best.feat.value ?? '3';
-      } else if (pf.family === 'number') {
-        finalVal = best.resolvedVal ?? best.conjNum ?? extractPhiFromState(best.state, s).number ?? best.feat.value ?? 'SG';
-      } else if (pf.family === 'gender') {
-        finalVal = best.resolvedVal ?? extractPhiFromState(best.state, s).gender ?? best.feat.value ?? 'M';
-      } else if (pf.family === 'phi') {
-        const comps = extractPhiFromState(best.state, s);
-        const hasComps = comps.person !== undefined || comps.number !== undefined || comps.gender !== undefined;
-        finalVal = best.resolvedVal ?? (hasComps ? phiValueString(comps, best.feat.value) : best.feat.value ?? '3SG');
-      } else {
-        finalVal = best.resolvedVal ?? best.feat.value ?? phiValueString(extractPhiFromState(best.state, s));
-      }
+      finalVal = formatGoalVal(best);
     } else {
       // cumulative resolution (e.g. Omnivorous Number: PL if any goal is PL)
       const anyPl = nonShared.some((mg) => extractPhiFromState(mg.state, s).number === 'PL');
@@ -1993,7 +2802,7 @@ export function runAgree(
             : undefined;
       const bestGender = comps.find((c) => c.gender)?.gender;
       if (pf.family === 'number') {
-        finalVal = anyPl ? 'PL' : s.featureGeometry === 'hybrid-nevins2011' ? 'SG' : nonShared[0].feat.value ?? 'SG';
+        finalVal = anyPl ? 'PL' : nonShared[0].feat.value ?? 'SG';
       } else if (pf.family === 'person') {
         finalVal = bestPerson ? String(bestPerson) : nonShared[0].feat.value ?? '3';
       } else if (pf.family === 'gender') {
@@ -2006,6 +2815,11 @@ export function runAgree(
       }
     }
 
+    const satNote = satHaltedBefore.length
+      ? `; halted by SAT before ${satHaltedBefore.map(nodeTag).join(', ')}`
+      : '';
+    const dynNote = dynamicUpdates.length ? `; ${dynamicUpdates.join('; ')}` : '';
+    const bestMatchNote = bestMatchUsed ? '; Best Match (Hammerly 2024)' : '';
     const locusNote =
       s.locus === 'two-step'
         ? ' (Agree-Link → Agree-Copy)'
@@ -2017,8 +2831,74 @@ export function runAgree(
       pf.value = finalVal;
       pf.checked = !pf.interpretable && s.checkedMarking === 'strike-uninterpretable';
       pState.dirty = true;
+      // Run Dependent Case as Agree BEFORE direct Agree reflex so hybrid systems assign NOM to G1 and ERG/ACC/DAT to G2
+      if (
+        s.locus !== 'postsyntactic' &&
+        (pf.family === 'phi' || pf.family === 'person' || pf.family === 'number')
+      ) {
+        const prevGoals = headAgreedGoals.get(pNode) ?? [];
+        if (caseCfg.hasAnyDep) {
+          if (prevGoals.length > 0) {
+            // Explicit split/ordered probe #2 (Poole 2024): 2nd distinct goal of this head receives dependent case
+            const firstGoal = prevGoals[0];
+            for (const mg of nonShared) {
+              if (mg.node === firstGoal) continue;
+              if (mg.node.chainRef && firstGoal.chainRef && mg.node.chainRef.id === firstGoal.chainRef.id) continue;
+              assignDependentCaseToGoal(pNode, firstGoal, mg.state, 'Ordered probe stack + PMC (Poole 2024)');
+            }
+          } else if (nonShared.length >= 2) {
+            // Multi-goal single probe (Clem & Deal 2024): transitive goal flagging on 2nd+ goal
+            const firstGoal = nonShared[0].node;
+            for (const mg of nonShared.slice(1)) {
+              assignDependentCaseToGoal(pNode, firstGoal, mg.state, 'Transitive goal flagging (Clem & Deal 2024)');
+            }
+          } else if (
+            nonShared.length === 1 &&
+            s.multiProbeBehavior === 'ordered-pmc' &&
+            resolveDependentCaseValue(pNode) &&
+            !pState.feats.some((other) => other !== pf && !other.valued && (other.family === 'phi' || other.family === 'person' || other.family === 'number'))
+          ) {
+            // Shorthand single-probe head under Ordered + PMC (Poole 2024 implicit stack ⟨[⋆φ⋆]unm ≺ [⋆φ⋆]dep⟩)
+            let ignored = pmcIgnoredByHead.get(pNode);
+            if (!ignored) {
+              ignored = new Set<DNode>();
+              pmcIgnoredByHead.set(pNode, ignored);
+            }
+            const firstGoal = nonShared[0].node;
+            ignored.add(firstGoal);
+            for (let j = 0; j < cands.length; j++) {
+              const g2 = cands[j];
+              if (ignored.has(g2)) continue;
+              if (g2.chainRef && firstGoal.chainRef && g2.chainRef.id === firstGoal.chainRef.id) continue;
+              const g2State = states.get(g2)!;
+              const match2 = nodeMatchesFamily(g2State, pf, s);
+              if (!match2) continue;
+              const active2 = isGoalActive(g2State, s);
+              const caseOk2 = matchesCaseDiscrim(g2State, s);
+              if (!active2 || !caseOk2) {
+                if (s.intervention === 'defective' || (s.intervention === 'relativized' && bearsMatchingClassFeature(g2State, pf, s))) {
+                  break;
+                }
+                continue;
+              }
+              ignored.add(g2);
+              addArrow(pNode, g2, false, 'dep');
+              assignDependentCaseToGoal(pNode, firstGoal, g2State, 'Ordered probe stack + PMC (Poole 2024)');
+              break;
+            }
+          }
+        }
+        headAgreedGoals.set(pNode, [...prevGoals, ...nonShared.map((m) => m.node)]);
+      }
       if (s.valuationMechanism === 'sharing') {
-        const idx = pf.shareIndex ?? nonShared[0].feat.shareIndex ?? nextShareIdx++;
+        let idx = pf.shareIndex ?? nonShared[0].feat.shareIndex ?? nextShareIdx++;
+        for (const mg of nonShared) {
+          if (mg.feat.shareIndex !== undefined && mg.feat.shareIndex !== idx) {
+            const keep = Math.min(idx, mg.feat.shareIndex);
+            unifyShareIndices(keep, Math.max(idx, mg.feat.shareIndex));
+            idx = keep;
+          }
+        }
         pf.shareIndex = idx;
         for (const mg of nonShared) {
           if (mg.feat.index >= 0) {
@@ -2027,95 +2907,265 @@ export function runAgree(
           }
           addArrow(pNode, mg.node, false);
           applyCaseReflex(pNode, mg.state);
+          recordDefectiveIncorp(pNode, mg.node, mg.state, pf);
+        }
+        propagateSharedValue(idx, finalVal);
+      } else if (s.valuationMechanism === 'form-copy') {
+        let idx = pf.shareIndex ?? nonShared[0].feat.shareIndex ?? nextShareIdx++;
+        for (const mg of nonShared) {
+          if (mg.feat.shareIndex !== undefined && mg.feat.shareIndex !== idx) {
+            const keep = Math.min(idx, mg.feat.shareIndex);
+            unifyShareIndices(keep, Math.max(idx, mg.feat.shareIndex));
+            idx = keep;
+          }
+        }
+        pf.shareIndex = idx;
+        for (const mg of nonShared) {
+          if (mg.feat.index >= 0) {
+            mg.feat.shareIndex = idx;
+            mg.state.dirty = true;
+          }
+          const inc = recordDefectiveIncorp(pNode, mg.node, mg.state, pf);
+          if (!inc) addRemergeArrow(mg.node, pNode);
+          applyCaseReflex(pNode, mg.state);
         }
       } else {
         for (const mg of nonShared) {
           addArrow(pNode, mg.node, false);
           applyCaseReflex(pNode, mg.state);
+          recordDefectiveIncorp(pNode, mg.node, mg.state, pf);
         }
       }
     }
 
+    const fcShareIdx = pf.shareIndex;
     steps.push({
       probe: nodeTag(pNode),
       feature: featLabel,
       goal: nonShared.map((mg) => nodeTag(mg.node)).join(', '),
-      outcome: s.valuationMechanism === 'sharing' ? 'shared' : 'agreed',
+      outcome: s.valuationMechanism === 'sharing' || s.valuationMechanism === 'form-copy' ? 'shared' : 'agreed',
       detail:
-        (nonShared.length > 1
-          ? `${featLabel} → ${finalVal} (${nonShared.length} goals, ${s.multiGoalResolution})`
-          : `${featLabel} → ${finalVal} from ${nodeTag(nonShared[0].node)}`) + locusNote,
+        s.valuationMechanism === 'form-copy'
+          ? `Agree as Merge / Form Copy re-merged φ-features (${finalVal}${fcShareIdx !== undefined ? `[${fcShareIdx}]` : ''}) from ${nonShared.map((mg) => nodeTag(mg.node)).join(', ')}` + dynNote + bestMatchNote + satNote + locusNote
+          : (nonShared.length > 1
+              ? `${featLabel} → ${finalVal} (${nonShared.length} goals, ${goalRes})`
+              : `${featLabel} → ${finalVal} from ${nodeTag(nonShared[0].node)}`) + dynNote + bestMatchNote + satNote + locusNote,
     });
+
     return { label: subLabel ?? '', family: pf.family, valued: true, value: finalVal, status: 'agreed', goals: nonShared.map((m) => m.node) };
   };
 
-  // Main Agree pass
+  // Main Agree pass (supports multiProbeBehavior: independent | composite | ordered-stop | ordered-pmc)
   for (const pNode of orderedNodes) {
     const pState = states.get(pNode)!;
-    const probes = pState.feats.filter((f) => isProbeFeature(f, s));
+    const probes = pState.feats.filter((f) => isProbeFeature(f, s, pNode));
     if (!probes.length) continue;
 
-    for (const pf of probes) {
-      if (s.probeGranularity === 'split' && pf.family === 'phi') {
-        const subSpecs: { fam: FeatureFamily; label: string }[] = [
-          { fam: 'person', label: 'Pers' },
-          { fam: 'number', label: 'Num' },
-        ];
-        if (treeHasGender) subSpecs.push({ fam: 'gender', label: 'Gen' });
-
-        const outcomes: SubProbeOutcome[] = [];
-        for (const sub of subSpecs) {
-          const subPf: ParsedAgreeFeat = {
-            ...pf,
-            family: sub.fam,
-            normAttr: sub.fam,
-            valued: false,
-            value: undefined,
-            checked: false,
-            deleted: false,
-          };
-          outcomes.push(runSingleProbe(pNode, pState, subPf, sub.label, true));
-        }
-
-        // Check whether all succeeding sub-probes targeted the exact same single goal
-        const succeeded = outcomes.filter((o) => o.status === 'agreed');
-        const allGoalSet = new Set<DNode>();
-        for (const o of succeeded) for (const g of o.goals) allGoalSet.add(g);
-        const splitAcrossGoals = allGoalSet.size > 1;
-
-        for (const o of succeeded) {
-          for (const g of o.goals) {
-            addArrow(pNode, g, false, splitAcrossGoals ? o.label : undefined);
-            applyCaseReflex(pNode, states.get(g)!);
+    // Composite probing (Coon & Bale 2014; van Urk 2015; Scott 2021; Deal 2024):
+    // When a head has 2+ unvalued φ-family probes (e.g. uPers, uNum, uGen), find one shared goal jointly.
+    const phiBundle = probes.filter(
+      (f) => !f.valued && (f.family === 'person' || f.family === 'number' || f.family === 'gender'),
+    );
+    if (s.multiProbeBehavior === 'composite' && phiBundle.length >= 2) {
+      const dummyPhiProbe: ParsedAgreeFeat = {
+        ...phiBundle[0],
+        family: 'phi',
+        normAttr: 'phi',
+      };
+      const domRes =
+        s.direction === 'downward'
+          ? collectDownward(pNode, dummyPhiProbe)
+          : s.direction === 'upward'
+            ? collectUpward(pNode, dummyPhiProbe)
+            : s.direction === 'cyclic'
+              ? collectCyclic(pNode, dummyPhiProbe)
+              : {
+                  cands:
+                    s.bidirectionalPriority === 'up-first'
+                      ? [...collectUpward(pNode, dummyPhiProbe).cands, ...collectDownward(pNode, dummyPhiProbe).cands]
+                      : [...collectDownward(pNode, dummyPhiProbe).cands, ...collectUpward(pNode, dummyPhiProbe).cands],
+                  blocked: [],
+                };
+      const eligibleCands = domRes.cands.filter((c) => {
+        const st = states.get(c)!;
+        return isGoalActive(st, s) && matchesCaseDiscrim(st, s);
+      });
+      const matchCount = (c: DNode) => {
+        const st = states.get(c)!;
+        return phiBundle.filter((bp) => !!nodeMatchesFamily(st, bp, s)).length;
+      };
+      const sharedGoal =
+        eligibleCands.find((c) => matchCount(c) === phiBundle.length) ??
+        eligibleCands.find((c) => matchCount(c) > 0);
+      if (sharedGoal) {
+        const gSt = states.get(sharedGoal)!;
+        const comps = extractPhiFromState(gSt, s);
+        const matchedLabels: string[] = [];
+        for (const bp of phiBundle) {
+          const mf = nodeMatchesFamily(gSt, bp, s);
+          if (!mf) continue;
+          const val =
+            bp.family === 'person'
+              ? comps.person !== undefined
+                ? String(comps.person)
+                : mf.value
+              : bp.family === 'number'
+                ? comps.number ?? mf.value
+                : comps.gender ?? mf.value;
+          if (val !== undefined) {
+            bp.valued = true;
+            bp.value = val;
+            bp.checked = !bp.interpretable && s.checkedMarking === 'strike-uninterpretable';
+            pState.dirty = true;
+            matchedLabels.push(`${bp.spec.attr}=${val}`);
           }
         }
+        addArrow(pNode, sharedGoal, false, 'comp');
+        applyCaseReflex(pNode, gSt);
+        recordDefectiveIncorp(pNode, sharedGoal, gSt, dummyPhiProbe);
+        steps.push({
+          probe: nodeTag(pNode),
+          feature: phiBundle.map((bp) => bp.spec.attr).join('+'),
+          goal: nodeTag(sharedGoal),
+          outcome: 'agreed',
+          detail: `Composite probing satisfied jointly by ${nodeTag(sharedGoal)} (${matchedLabels.join(', ')})`,
+        });
+        maybeScheduleEppMove(pNode, pState, [sharedGoal]);
+      } else {
+        for (const bp of phiBundle) {
+          if (s.failureOutcome === 'crash') {
+            crashed = true;
+            addNodeNote(pState, '*crash');
+          } else if (s.failureOutcome === 'delete') {
+            bp.checked = true;
+            bp.deleted = true;
+            pState.dirty = true;
+          } else {
+            defaulted = true;
+            bp.valued = true;
+            bp.value = s.defaultValue;
+            bp.checked = !bp.interpretable && s.checkedMarking === 'strike-uninterpretable';
+            pState.dirty = true;
+          }
+        }
+        steps.push({
+          probe: nodeTag(pNode),
+          feature: phiBundle.map((bp) => bp.spec.attr).join('+'),
+          outcome: s.failureOutcome === 'crash' ? 'failed' : s.failureOutcome === 'delete' ? 'deleted' : 'defaulted',
+          detail: `Composite probing found no eligible shared goal`,
+        });
+      }
+      // Run any remaining non-φ-split probes on this head normally
+      const rest = probes.filter((f) => !phiBundle.includes(f));
+      for (const pf of rest) {
+        const outcome = runSingleProbe(pNode, pState, pf);
+        if ((outcome.status === 'agreed' || outcome.status === 'shared') && outcome.goals.length) {
+          maybeScheduleEppMove(pNode, pState, outcome.goals);
+        }
+      }
+      continue;
+    }
 
-        // Combine sub-values onto the φ feature
-        const persVal = outcomes.find((o) => o.family === 'person')?.value;
-        const numVal = outcomes.find((o) => o.family === 'number')?.value;
-        const genVal = outcomes.find((o) => o.family === 'gender')?.value;
-        const anyValued = outcomes.some((o) => o.valued);
-        const allDeleted = outcomes.every((o) => o.status === 'deleted');
-        if (anyValued) {
-          const combined = `${persVal ?? ''}${numVal ?? ''}${genVal ? `.${genVal}` : ''}` || s.defaultValue;
-          pf.valued = true;
-          pf.value = combined;
-          pf.checked = !pf.interpretable && s.checkedMarking === 'strike-uninterpretable';
-          pState.dirty = true;
-        } else if (allDeleted) {
+    let abortedRemaining = false;
+    for (const pf of probes) {
+      if (abortedRemaining) {
+        if (s.failureOutcome === 'crash') {
+          crashed = true;
+          addNodeNote(pState, '*crash');
+          steps.push({
+            probe: nodeTag(pNode),
+            feature: pf.spec.attr,
+            outcome: 'failed',
+            detail: `Aborted: earlier probe on ${nodeTag(pNode)} failed (ordered-stop)`,
+          });
+        } else if (s.failureOutcome === 'delete') {
           pf.checked = true;
           pf.deleted = true;
           pState.dirty = true;
+          steps.push({
+            probe: nodeTag(pNode),
+            feature: pf.spec.attr,
+            outcome: 'deleted',
+            detail: `Deleted without probing: earlier probe on ${nodeTag(pNode)} failed (ordered-stop)`,
+          });
+        } else {
+          defaulted = true;
+          pf.valued = true;
+          pf.value = s.defaultValue;
+          pf.checked = !pf.interpretable && s.checkedMarking === 'strike-uninterpretable';
+          pState.dirty = true;
+          steps.push({
+            probe: nodeTag(pNode),
+            feature: pf.spec.attr,
+            outcome: 'defaulted',
+            detail: `Default ${s.defaultValue} inserted without probing: earlier probe failed (ordered-stop)`,
+          });
         }
-      } else {
-        runSingleProbe(pNode, pState, pf);
+        continue;
       }
+
+      const outcome = runSingleProbe(pNode, pState, pf);
+      if ((outcome.status === 'agreed' || outcome.status === 'shared') && outcome.goals.length) {
+        if (s.multiProbeBehavior === 'ordered-pmc') {
+          let ignored = pmcIgnoredByHead.get(pNode);
+          if (!ignored) {
+            ignored = new Set<DNode>();
+            pmcIgnoredByHead.set(pNode, ignored);
+          }
+          for (const g of outcome.goals) ignored.add(g);
+        }
+        maybeScheduleEppMove(pNode, pState, outcome.goals);
+      } else if (
+        s.multiProbeBehavior === 'ordered-stop' &&
+        (outcome.status === 'crashed' || outcome.status === 'defaulted' || outcome.status === 'deleted')
+      ) {
+        abortedRemaining = true;
+      }
+    }
+  }
+
+  const collectValuedCaseChains = (): Set<string> => {
+    const out = new Set<string>();
+    for (const n of dtree.nodes) {
+      if (!n.chainRef) continue;
+      const st = states.get(n);
+      if (st?.feats.some((f) => f.family === 'case' && f.valued)) {
+        out.add(n.chainRef.id);
+      }
+    }
+    return out;
+  };
+
+  // Pass 2: Default unmarked case (NOM/ABS) for remaining unvalued uCase features
+  if (s.locus !== 'postsyntactic' && caseCfg.nom === 'nom-default') {
+    const valuedChains = collectValuedCaseChains();
+    for (const n of dtree.nodes) {
+      if (n.kind !== 'phrase') continue;
+      if (n.chainRef && (valuedChains.has(n.chainRef.id) || n.copyOf)) continue;
+      const st = states.get(n)!;
+      const cf = st.feats.find((f) => f.family === 'case' && !f.valued);
+      if (!cf) continue;
+      cf.valued = true;
+      cf.value = unmarkedCaseLabel;
+      cf.caseVal = unmarkedCaseLabel;
+      cf.caseTier = classifyCase(unmarkedCaseLabel).caseTier;
+      cf.checked = s.checkedMarking === 'strike-uninterpretable';
+      st.dirty = true;
+      if (n.chainRef) valuedChains.add(n.chainRef.id);
+      steps.push({
+        probe: 'Default',
+        feature: 'Case',
+        goal: nodeTag(n),
+        outcome: 'agreed',
+        detail: `Default unmarked case ${unmarkedCaseLabel} assigned to unvalued ${cf.spec.attr} (Marantz 1991; Baker 2015; Preminger 2014)`,
+      });
     }
   }
 
   // Post-Agree Licensing checks (PLC / Case Filter)
   if (s.personLicensing !== 'off') {
     const agreedTargets = new Set(arrows.filter((a) => !a.failed).map((a) => a.to));
+    const valuedChains = s.personLicensing === 'case-filter' ? collectValuedCaseChains() : new Set<string>();
     for (const n of dtree.nodes) {
       if (n.kind !== 'phrase') continue;
       const st = states.get(n)!;
@@ -2133,6 +3183,7 @@ export function runAgree(
           });
         }
       } else if (s.personLicensing === 'case-filter') {
+        if (n.chainRef && valuedChains.has(n.chainRef.id)) continue;
         const cf = st.feats.find((f) => f.family === 'case');
         if (cf && !cf.valued) {
           addNodeNote(st, '*Case');
@@ -2155,6 +3206,7 @@ export function runAgree(
   const changes: E.TextChange[] = [];
   const reservedIds = new Set<string>(doc.ids.keys());
   const assignedIds = new Map<ANode, string>();
+  const extraOpts = new Map<ANode, Record<string, string>>();
 
   const getOrAssignId = (node: DNode): { id: string; occ?: number } | null => {
     if (node.chainRef) {
@@ -2169,14 +3221,24 @@ export function runAgree(
     for (let k = 2; reservedIds.has(id); k++) id = `${base}${k}`;
     reservedIds.add(id);
     assignedIds.set(src, id);
-    const needsSpace = src.labelSpan.to === src.headerSpan.to && src.headerSpan.from === src.headerSpan.to;
-    changes.push({
-      from: src.labelSpan.to,
-      to: src.headerSpan.to,
-      insert: E.modifiers({ id, color: src.color, branchColor: src.branchColor, pronounce: src.pronounce, opts: src.opts }) + (needsSpace ? ' ' : ''),
-    });
     return { id };
   };
+
+  // Prepare defective-goal incorporation (;to=probeId on headTarget, or note + plain arrow)
+  const plainIncorpArrows: { from: DNode; to: DNode }[] = [];
+  for (const inc of defectiveIncorps) {
+    const pInfo = getOrAssignId(inc.probeNode);
+    if (!pInfo) continue;
+    if (inc.headTarget && isHeadLeafContainer(inc.probeNode) && inc.headTarget.src?.kind === 'node') {
+      const hSrc = inc.headTarget.src;
+      getOrAssignId(inc.headTarget);
+      extraOpts.set(hSrc, { ...(extraOpts.get(hSrc) ?? {}), to: pInfo.id });
+    } else {
+      const gSt = states.get(inc.goalNode);
+      if (gSt) addNodeNote(gSt, `inc→${normCat(inc.probeNode) || 'H'}`);
+      plainIncorpArrows.push({ from: inc.goalNode, to: inc.probeNode });
+    }
+  }
 
   // Collect posStyle patches for non-primary chain occurrences
   const posPatches = new Map<string, { id: string; occ: number; patch: Partial<PosMods> }>();
@@ -2226,17 +3288,31 @@ export function runAgree(
     }
   }
 
+  // Assign #ids to EPP move endpoints before applying Phase 1 edits
+  const resolvedEppMoves: { headId: string; goalId: string; depth: number }[] = [];
+  const movedGoalShift = new Map<string, number>();
+  for (const mv of eppMoves) {
+    const h = getOrAssignId(mv.headNode);
+    const g = getOrAssignId(mv.goalNode);
+    if (!h || !g) continue;
+    resolvedEppMoves.push({ headId: h.id, goalId: g.id, depth: depthMap.get(mv.headNode) ?? 0 });
+    movedGoalShift.set(g.id, (movedGoalShift.get(g.id) ?? 0) + 1);
+  }
+  resolvedEppMoves.sort((a, b) => b.depth - a.depth);
+
   // Assign #ids to arrow endpoints before applying text edits
   const arrowLines: string[] = [];
   for (const ap of arrows) {
     const f = getOrAssignId(ap.from);
     const t = getOrAssignId(ap.to);
     if (!f || !t) continue;
+    const fShift = movedGoalShift.get(f.id) ?? 0;
+    const tShift = movedGoalShift.get(t.id) ?? 0;
     const lineObj: Omit<AArrow, 'span'> = {
       from: f.id,
       to: t.id,
-      fromOcc: f.occ,
-      toOcc: t.occ,
+      fromOcc: fShift > 0 ? (f.occ ?? 1) + fShift : f.occ,
+      toOcc: tShift > 0 ? (t.occ ?? 1) + tShift : t.occ,
       head: 'end',
       line: 'solid',
       route: 'under',
@@ -2247,7 +3323,60 @@ export function runAgree(
     arrowLines.push(E.arrowLine(lineObj));
   }
 
-  // Apply AST edits (id insertions, feature updates, notes, old agree arrow removal)
+  for (const rm of remergeArrows) {
+    const f = getOrAssignId(rm.from);
+    const t = getOrAssignId(rm.to);
+    if (!f || !t) continue;
+    const fShift = movedGoalShift.get(f.id) ?? 0;
+    const tShift = movedGoalShift.get(t.id) ?? 0;
+    arrowLines.push(
+      E.arrowLine({
+        from: f.id,
+        to: t.id,
+        fromOcc: fShift > 0 ? (f.occ ?? 1) + fShift : f.occ,
+        toOcc: tShift > 0 ? (t.occ ?? 1) + tShift : t.occ,
+        head: 'end',
+        line: 'solid',
+        route: 'under',
+        plain: true,
+        labels: [],
+      }),
+    );
+  }
+
+  for (const pa of plainIncorpArrows) {
+    const f = getOrAssignId(pa.from);
+    const t = getOrAssignId(pa.to);
+    if (!f || !t) continue;
+    arrowLines.push(
+      E.arrowLine({
+        from: f.id,
+        to: t.id,
+        fromOcc: f.occ,
+        toOcc: t.occ,
+        head: 'end',
+        line: 'dashed',
+        route: 'under',
+        plain: true,
+        labels: [{ text: 'inc', side: 'auto', span: { from: 0, to: 0 } }],
+      }),
+    );
+  }
+
+  // Emit combined header modifier edits (#id + ;to=...) once per ANode so spans never overlap
+  const headerTouched = new Set<ANode>([...assignedIds.keys(), ...extraOpts.keys()]);
+  for (const src of headerTouched) {
+    const id = src.id ?? assignedIds.get(src);
+    const opts = extraOpts.has(src) ? { ...(src.opts ?? {}), ...extraOpts.get(src)! } : src.opts;
+    const needsSpace = src.labelSpan.to === src.headerSpan.to && src.headerSpan.from === src.headerSpan.to;
+    changes.push({
+      from: src.labelSpan.to,
+      to: src.headerSpan.to,
+      insert: E.modifiers({ id, color: src.color, branchColor: src.branchColor, pronounce: src.pronounce, opts }) + (needsSpace ? ' ' : ''),
+    });
+  }
+
+  // Apply AST edits (id insertions, ;to=, feature updates, notes, old agree arrow removal)
   let derivedSource = changes.length ? E.applyChanges(source, changes) : source;
 
   // Apply posStyle patches on the updated text so spans stay exact
@@ -2255,6 +3384,73 @@ export function runAgree(
     const reparsed = parse(derivedSource);
     if (reparsed.ok) {
       derivedSource = E.applyChanges(derivedSource, E.setPosStyle(derivedSource, reparsed.doc, id, occ, patch).changes);
+    }
+  }
+
+  // Apply EPP movements bottom-up (before appending arrow lines so spans stay clean)
+  for (const mv of resolvedEppMoves) {
+    const p2 = parse(derivedSource);
+    if (!p2.ok || !p2.doc.root) continue;
+    const parentOf = new Map<ANode, ANode>();
+    const mapParents = (n: ANode) => {
+      for (const ch of n.children) {
+        if (ch.kind === 'node') {
+          parentOf.set(ch, n);
+          mapParents(ch);
+        }
+      }
+    };
+    mapParents(p2.doc.root);
+    const headANode = p2.doc.ids.get(mv.headId);
+    const goalANode = p2.doc.ids.get(mv.goalId);
+    if (!headANode || !goalANode) continue;
+    const hParent = parentOf.get(headANode);
+    if (!hParent) continue;
+    const hCatInfo = analyseLabel(parseRich(headANode.label, { primes: true }));
+    const hpInfo = analyseLabel(parseRich(hParent.label, { primes: true }));
+    let hpANode: ANode;
+    let barANode: ANode | undefined;
+    const gp = parentOf.get(hParent);
+    if (hpInfo.level === 1 && gp && analyseLabel(parseRich(gp.label, { primes: true })).cat === hCatInfo.cat) {
+      hpANode = gp;
+      barANode = hParent;
+    } else {
+      hpANode = hParent;
+      barANode = undefined;
+    }
+    if (goalANode.span.from <= hpANode.span.from || goalANode.span.to >= hpANode.span.to) continue;
+    if (parentOf.get(goalANode) === hpANode) continue;
+    const movedText = derivedSource.slice(goalANode.span.from, goalANode.span.to);
+    const hCat = hCatInfo.cat || headANode.label;
+    const barLabel = `${hCat}'`;
+    let spliced: string;
+    if (barANode && hpANode.children.length === 1 && hpANode.children[0] === barANode) {
+      const relStart = goalANode.span.from - barANode.span.from;
+      const relEnd = goalANode.span.to - barANode.span.from;
+      const body = derivedSource.slice(barANode.span.from, barANode.span.to);
+      const bodyWithTrace = body.slice(0, relStart) + `#${mv.goalId}` + body.slice(relEnd);
+      spliced =
+        derivedSource.slice(0, barANode.span.from) +
+        `${movedText} ${bodyWithTrace}` +
+        derivedSource.slice(barANode.span.to);
+    } else {
+      const first = hpANode.children[0];
+      const last = hpANode.children[hpANode.children.length - 1];
+      const cStart = first.kind === 'leaf' ? first.fullSpan.from : first.span.from;
+      const cEnd = last.kind === 'leaf' ? last.fullSpan.to : last.span.to;
+      if (goalANode.span.from < cStart || goalANode.span.to > cEnd) continue;
+      const relStart = goalANode.span.from - cStart;
+      const relEnd = goalANode.span.to - cStart;
+      const body = derivedSource.slice(cStart, cEnd);
+      const bodyWithTrace = body.slice(0, relStart) + `#${mv.goalId}` + body.slice(relEnd);
+      spliced =
+        derivedSource.slice(0, cStart) +
+        `${movedText} [${barLabel} ${bodyWithTrace}]` +
+        derivedSource.slice(cEnd);
+    }
+    const checkMove = parse(spliced);
+    if (checkMove.ok) {
+      derivedSource = formatDoc(spliced);
     }
   }
 
@@ -2275,7 +3471,14 @@ export function runAgree(
     status,
     derivedSource,
     steps,
-    agreedCount: arrows.filter((a) => !a.failed).length,
+    agreedCount:
+      arrows.filter((a) => !a.failed).length +
+      remergeArrows.length +
+      defectiveIncorps.filter(
+        (d) =>
+          !arrows.some((a) => !a.failed && a.from === d.probeNode && a.to === d.goalNode) &&
+          !remergeArrows.some((rm) => rm.from === d.goalNode && rm.to === d.probeNode),
+      ).length,
     failedCount: arrows.filter((a) => a.failed).length,
     warnings,
     settings: s,

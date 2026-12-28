@@ -292,4 +292,117 @@ describe('valued and unvalued features', () => {
     const forest = exportForest(tr, defaultStyle, sc.layout, false);
     expect(forest).toContain('\\underline{\\hspace{1.2em}} [INT:PART, SAT:SPKR]');
   });
+
+  test('Deal dynamic interaction ↑ marker parses, formats, round-trips, and exports to LaTeX', () => {
+    const pPlain = parseFeature('PART↑');
+    expect(pPlain.attr).toBe('PART');
+    expect(pPlain.valuation).toBe('unspecified');
+    expect(pPlain.dynamicUp).toBe(true);
+    expect(plain(pPlain.displayRuns)).toBe('PART↑');
+    expect(formatFeature({ attr: pPlain.attr, valuation: pPlain.valuation, notation: pPlain.notation, dynamicUp: pPlain.dynamicUp })).toBe('PART↑');
+
+    const pSpkr = parseFeature('SPKR↑');
+    expect(pSpkr.attr).toBe('SPKR');
+    expect(pSpkr.dynamicUp).toBe(true);
+
+    const pPl = parseFeature('PL↑');
+    expect(pPl.attr).toBe('PL');
+    expect(pPl.dynamicUp).toBe(true);
+
+    const pVal = parseFeature('iφ: 1SG↑');
+    expect(pVal.attr).toBe('iφ');
+    expect(pVal.valuation).toBe('valued');
+    expect(pVal.value).toBe('1SG');
+    expect(pVal.dynamicUp).toBe(true);
+    expect(plain(pVal.displayRuns)).toBe('iφ: 1SG↑');
+    expect(formatFeature({ attr: pVal.attr, valuation: pVal.valuation, value: pVal.value, notation: pVal.notation, dynamicUp: pVal.dynamicUp })).toBe('iφ: 1SG↑');
+
+    const pSign = parseFeature('+PART↑');
+    expect(pSign.attr).toBe('PART');
+    expect(pSign.value).toBe('+');
+    expect(pSign.dynamicUp).toBe(true);
+    expect(formatFeature({ attr: pSign.attr, valuation: pSign.valuation, value: pSign.value, notation: pSign.notation, dynamicUp: pSign.dynamicUp })).toBe('+PART↑');
+
+    const tr = build('[DP{PART↑} me]');
+    const sc = buildScene(tr, defaultStyle, approxMeasure);
+    const forest = exportForest(tr, defaultStyle, sc.layout, false);
+    expect(forest).toContain('$\\uparrow$');
+  });
+
+  test('per-probe DEACT and RES metadata parse, format, round-trip, and export to LaTeX', () => {
+    const f1 = parseFeature('uφ: _ DEACT:all RES:cumulative');
+    expect(f1.valuation).toBe('unvalued');
+    expect(f1.slot).toBe(true);
+    expect(f1.attr).toBe('uφ');
+    expect(f1.deactSpec).toBe('all');
+    expect(f1.resSpec).toBe('cumulative');
+    expect(plain(f1.afterRuns ?? [])).toBe(' [DEACT:all, RES:cumulative]');
+    expect(plain(f1.displayRuns)).toBe('uφ: ___ [DEACT:all, RES:cumulative]');
+    expect(
+      formatFeature({
+        attr: f1.attr,
+        valuation: f1.valuation,
+        notation: f1.notation,
+        deactSpec: f1.deactSpec,
+        resSpec: f1.resSpec,
+      }),
+    ).toBe('uφ: _ DEACT:all RES:cumulative');
+
+    const f2 = parseFeature('uφ∧PART: _ DEACT:some RES:marked');
+    expect(f2.deactSpec).toBe('some');
+    expect(f2.resSpec).toBe('marked');
+    expect(
+      formatFeature({
+        attr: f2.attr,
+        valuation: f2.valuation,
+        notation: f2.notation,
+        deactSpec: f2.deactSpec,
+        resSpec: f2.resSpec,
+      }),
+    ).toBe('uφ∧PART: _ DEACT:some RES:marked');
+
+    const f3 = parseFeature('~~uφ: _ RES:separate~~');
+    expect(f3.checked).toBe(true);
+    expect(f3.resSpec).toBe('separate');
+    expect(
+      formatFeature({
+        attr: f3.attr,
+        valuation: f3.valuation,
+        notation: f3.notation,
+        checked: f3.checked,
+        resSpec: f3.resSpec,
+      }),
+    ).toBe('~~uφ: _ RES:separate~~');
+
+    const tr = build('[TP [T{uφ: _ DEACT:all RES:marked} will]]');
+    const sc = buildScene(tr, defaultStyle, approxMeasure);
+    const forest = exportForest(tr, defaultStyle, sc.layout, false);
+    expect(forest).toContain('[DEACT:all, RES:marked]');
+  });
+
+  test('multi-token INT/SAT renders comma-separated and formats commas as + inside brackets', () => {
+    const f = parseFeature('uφ: _ INT:PART+PL SAT:SPKR+PL');
+    expect(f.intSpec).toBe('PART+PL');
+    expect(f.satSpec).toBe('SPKR+PL');
+    expect(plain(f.afterRuns ?? [])).toBe(' [INT:PART, PL, SAT:SPKR, PL]');
+    expect(
+      formatFeature({
+        attr: 'uφ',
+        valuation: 'unvalued',
+        notation: 'colon',
+        intSpec: 'PART, PL',
+        satSpec: 'SPKR, PL',
+      }),
+    ).toBe('uφ: _ INT:PART+PL SAT:SPKR+PL');
+    // Empty SAT is omitted (insatiable)
+    expect(
+      formatFeature({
+        attr: 'uφ',
+        valuation: 'unvalued',
+        notation: 'colon',
+        intSpec: 'φ',
+        satSpec: '   ',
+      }),
+    ).toBe('uφ: _ INT:φ');
+  });
 });

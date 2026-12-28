@@ -779,7 +779,23 @@ export function Canvas() {
       </svg>
       {treeGroupBounds().map((g) => {
         const position = toScreen(g.x + 8, g.y + 5);
-        return <div key={g.group.id} class="tree-group-head" data-group-head={g.group.id} style={{ left: position.x + 'px', top: position.y + 'px' }}>{g.group.name}</div>;
+        const paperTop = toScreen(g.x, g.y + 54).y;
+        const top = Math.min(position.y, paperTop - 54);
+        return (
+          <div
+            key={g.group.id}
+            class="tree-group-head"
+            data-group-head={g.group.id}
+            title={g.group.name}
+            style={{
+              left: position.x + 'px',
+              top: top + 'px',
+              maxWidth: Math.max(120, Math.round(g.w * v.zoom - 16)) + 'px',
+            }}
+          >
+            {g.group.name}
+          </div>
+        );
       })}
       {lexicalClusters().map((g) => {
         const p = toScreen(g.x + 10, g.y + 3);

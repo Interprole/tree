@@ -26,8 +26,14 @@ export interface DFeature {
   intSpec?: string;
   /** Optional Satisfaction specification for I&S probes (Deal 2024). */
   satSpec?: string;
+  /** Optional per-probe deactivation mode for articulated probes (Hammerly 2024). */
+  deactSpec?: 'some' | 'all';
+  /** Optional per-probe multi-goal realization override. */
+  resSpec?: 'separate' | 'cumulative' | 'marked';
   /** Optional category horizon tag attached to a probe (Keine 2020, e.g. `CP`, `vP`). */
   horizon?: string;
+  /** Deal (2024/2025) target-side dynamic interaction marker `↑` (e.g. `PART↑`, `SPKR↑`, `iφ: 1SG↑`). */
+  dynamicUp?: boolean;
 }
 
 /** Width of an unvalued blank slot relative to the feature font size. */
@@ -90,6 +96,18 @@ export function parseFeature(raw: string): DFeature {
     satSpec = satMatch[1].trim();
     coreInner = (coreInner.slice(0, satMatch.index) + coreInner.slice(satMatch.index + satMatch[0].length)).trim();
   }
+  let deactSpec: 'some' | 'all' | undefined;
+  const deactMatch = /\s*\bDEACT\s*:\s*(some|all)\b/i.exec(coreInner);
+  if (deactMatch) {
+    deactSpec = deactMatch[1].toLowerCase() as 'some' | 'all';
+    coreInner = (coreInner.slice(0, deactMatch.index) + coreInner.slice(deactMatch.index + deactMatch[0].length)).trim();
+  }
+  let resSpec: 'separate' | 'cumulative' | 'marked' | undefined;
+  const resMatch = /\s*\bRES\s*:\s*(separate|cumulative|marked)\b/i.exec(coreInner);
+  if (resMatch) {
+    resSpec = resMatch[1].toLowerCase() as 'separate' | 'cumulative' | 'marked';
+    coreInner = (coreInner.slice(0, resMatch.index) + coreInner.slice(resMatch.index + resMatch[0].length)).trim();
+  }
 
   // Extract optional category horizon tag `⊣XP` (Keine 2020)
   let horizon: string | undefined;
@@ -101,26 +119,35 @@ export function parseFeature(raw: string): DFeature {
   };
 
   const metaParts: string[] = [];
-  if (intSpec) metaParts.push(`INT:${intSpec}`);
-  if (satSpec) metaParts.push(`SAT:${satSpec}`);
+  if (intSpec) metaParts.push(`INT:${intSpec.replace(/\+/g, ', ')}`);
+  if (satSpec) metaParts.push(`SAT:${satSpec.replace(/\+/g, ', ')}`);
+  if (deactSpec) metaParts.push(`DEACT:${deactSpec}`);
+  if (resSpec) metaParts.push(`RES:${resSpec}`);
   const metaSuffix = metaParts.length ? ` [${metaParts.join(', ')}]` : '';
   const metaRuns = metaSuffix ? applyChecked(parseRich(metaSuffix), checked) : undefined;
-  const metaFields = {
+  const metaFields = () => ({
     ...(intSpec ? { intSpec } : {}),
     ...(satSpec ? { satSpec } : {}),
+    ...(deactSpec ? { deactSpec } : {}),
+    ...(resSpec ? { resSpec } : {}),
     ...(horizon ? { horizon } : {}),
+  });
+
+  const extractDynamicUp = (s: string): { text: string; up: boolean } => {
+    if (s.endsWith('↑')) return { text: s.slice(0, -1).trim(), up: true };
+    return { text: s, up: false };
   };
 
   const colon = findTopLevelColon(coreInner);
   if (colon >= 0) {
     const attr = extractHorizon(coreInner.slice(0, colon).trim());
-    const rhs = extractHorizon(coreInner.slice(colon + 1).trim());
+    const rawRhs = extractHorizon(coreInner.slice(colon + 1).trim());
+    const { text: rhs, up: dynamicUp } = extractDynamicUp(rawRhs);
     const attrLabel = horizon ? `${attr}⊣${horizon}` : attr;
     const attrRuns = parseRich(attrLabel);
     const extra = {
-      ...(intSpec ? { intSpec } : {}),
-      ...(satSpec ? { satSpec } : {}),
-      ...(horizon ? { horizon } : {}),
+      ...metaFields(),
+      ...(dynamicUp ? { dynamicUp } : {}),
     };
     if (rhs === '' || SLOT_RE.test(rhs)) {
       const runs = applyChecked([...attrRuns, { text: ': ' }], checked);
@@ -143,15 +170,16 @@ export function parseFeature(raw: string): DFeature {
       const runs = applyChecked([...attrRuns, { text: ': ' + symbol }, ...(metaSuffix ? parseRich(metaSuffix) : [])], checked);
       return { raw: trimmed, runs, displayRuns: runs, attr, valuation: 'unvalued', checked, notation: 'colon', ...extra };
     }
-    const valRuns = parseRich(rhs);
+    const valRuns = parseRich(dynamicUp ? `${rhs}↑` : rhs);
     const runs = applyChecked([...attrRuns, { text: ': ' }, ...valRuns, ...(metaSuffix ? parseRich(metaSuffix) : [])], checked);
     return { raw: trimmed, runs, displayRuns: runs, attr, valuation: 'valued', value: rhs, checked, notation: 'colon', ...extra };
   }
 
   const sign = /^([+-])(\S.*)$/.exec(coreInner);
   if (sign) {
-    const attr = extractHorizon(sign[2]);
-    const attrLabel = horizon ? `${attr}⊣${horizon}` : attr;
+    const rawAttr = extractHorizon(sign[2]);
+    const { text: attr, up: dynamicUp } = extractDynamicUp(rawAttr);
+    const attrLabel = `${horizon ? `${attr}⊣${horizon}` : attr}${dynamicUp ? '↑' : ''}`;
     const runs = applyChecked([...parseRich(`${sign[1]}${attrLabel}`), ...(metaSuffix ? parseRich(metaSuffix) : [])], checked);
     return {
       raw: trimmed,
@@ -162,9 +190,8 @@ export function parseFeature(raw: string): DFeature {
       value: sign[1],
       checked,
       notation: 'sign',
-      ...(intSpec ? { intSpec } : {}),
-      ...(satSpec ? { satSpec } : {}),
-      ...(horizon ? { horizon } : {}),
+      ...metaFields(),
+      ...(dynamicUp ? { dynamicUp } : {}),
     };
   }
 
@@ -181,14 +208,13 @@ export function parseFeature(raw: string): DFeature {
       valuation: 'unvalued',
       checked,
       notation: 'box',
-      ...(intSpec ? { intSpec } : {}),
-      ...(satSpec ? { satSpec } : {}),
-      ...(horizon ? { horizon } : {}),
+      ...metaFields(),
     };
   }
 
-  const attr = extractHorizon(coreInner);
-  const attrLabel = horizon ? `${attr}⊣${horizon}` : attr;
+  const rawAttr = extractHorizon(coreInner);
+  const { text: attr, up: dynamicUp } = extractDynamicUp(rawAttr);
+  const attrLabel = `${horizon ? `${attr}⊣${horizon}` : attr}${dynamicUp ? '↑' : ''}`;
   const runs = applyChecked([...parseRich(attrLabel), ...(metaSuffix ? parseRich(metaSuffix) : [])], checked);
   return {
     raw: trimmed,
@@ -198,8 +224,8 @@ export function parseFeature(raw: string): DFeature {
     valuation: 'unspecified',
     checked,
     notation: 'plain',
-    ...metaFields,
-    ...(horizon ? { horizon } : {}),
+    ...metaFields(),
+    ...(dynamicUp ? { dynamicUp } : {}),
   };
 }
 
@@ -211,7 +237,10 @@ export interface FeatureDraft {
   notation?: FeatureNotation;
   intSpec?: string;
   satSpec?: string;
+  deactSpec?: 'some' | 'all';
+  resSpec?: 'separate' | 'cumulative' | 'marked';
   horizon?: string;
+  dynamicUp?: boolean;
 }
 
 /** Serialize a structured feature back into bracket-notation syntax inside `{...}`. */
@@ -220,19 +249,30 @@ export function formatFeature(f: FeatureDraft): string {
   if (!attr) return '';
   const h = f.horizon?.trim();
   const attrWithHorizon = h ? `${attr}⊣${h}` : attr;
+  const up = f.dynamicUp ? '↑' : '';
   let body: string;
   if (f.valuation === 'unvalued') {
     body = f.notation === 'box' ? `${attrWithHorizon}[]` : `${attrWithHorizon}: _`;
   } else if (f.valuation === 'valued') {
     const v = (f.value ?? '').trim();
-    if (f.notation === 'sign' && (v === '+' || v === '-')) body = `${v}${attrWithHorizon}`;
-    else body = `${attrWithHorizon}: ${v || 'val'}`;
+    if (f.notation === 'sign' && (v === '+' || v === '-')) body = `${v}${attrWithHorizon}${up}`;
+    else body = `${attrWithHorizon}: ${v || 'val'}${up}`;
   } else {
-    body = attrWithHorizon;
+    body = `${attrWithHorizon}${up}`;
   }
-  const intS = f.intSpec?.trim();
-  const satS = f.satSpec?.trim();
+  const intS = (f.intSpec ?? '')
+    .split(/[+,]/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .join('+');
+  const satS = (f.satSpec ?? '')
+    .split(/[+,]/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .join('+');
   if (intS) body += ` INT:${intS}`;
   if (satS) body += ` SAT:${satS}`;
+  if (f.deactSpec) body += ` DEACT:${f.deactSpec}`;
+  if (f.resSpec) body += ` RES:${f.resSpec}`;
   return f.checked ? `~~${body}~~` : body;
 }

@@ -17,8 +17,8 @@ import { examples } from './examples';
 import type { Example } from './examples';
 import type { LexicalEntry, NSAlgorithm, NSAlgorithmSettings, DerivationStep } from './core/nanosyntax';
 import { derivationDisplaySource, lexicalEntrySource, resolveNSAlgorithm } from './core/nanosyntax';
-import { defaultAgreeSettings, normalizeAgreeSettings } from './core/agree';
-import type { AgreeResult, AgreeSettings } from './core/agree';
+import { defaultAgreeSettings, normalizeAgreeSettings, runAgree, toAgreeReport } from './core/agree';
+import type { AgreeReport, AgreeResult, AgreeSettings } from './core/agree';
 import { loadFont } from './fonts';
 
 /* ------------------------------------------------------------ settings */
@@ -252,8 +252,10 @@ export interface TreeEntry {
   /** Omitted fields inherit the canvas's Agree settings. */
   agree?: Partial<AgreeSettings>;
   derivation?: { group: string; step: number; action: DerivationStep['action']; title: string; detail: string; status: DerivationStep['status']; cycle: number };
-  /** Tracks which source tree this automatic Agree derivation copy came from. */
-  agreeFrom?: { sourceId: string; preset?: string };
+  /** Tracks which source tree (or original un-agreed input) this automatic Agree derivation came from. */
+  agreeFrom?: { sourceId?: string; inputSource?: string; preset?: string };
+  /** Stored Agree derivation report belonging strictly to this derived tree. */
+  agreeReport?: AgreeReport;
 }
 
 export interface DerivationGroup {
@@ -528,9 +530,10 @@ export function setNanosyntaxOptions(scope: 'tree' | 'canvas', patch: Partial<Na
   } else trees.value = trees.value.map((t) => t.id === owner ? { ...t, nanosyntax: { ...t.nanosyntax, ...patch } } : t);
 }
 
-/** A derived Agree copy points back to its source tree so settings stay linked when desired. */
+/** A derived Agree copy points back to its source tree so settings stay linked when it has no override of its own. */
 export function agreeOwner(treeOrId: TreeEntry | string = activeTree.value): TreeEntry {
   const e = typeof treeOrId === 'string' ? trees.value.find((t) => t.id === treeOrId) ?? activeTree.value : treeOrId;
+  if (e.agree && Object.keys(e.agree).length > 0) return e;
   const srcId = e.agreeFrom?.sourceId;
   return (srcId ? trees.value.find((t) => t.id === srcId) : undefined) ?? e;
 }
@@ -733,6 +736,7 @@ export function duplicateTree(id: string, linked: boolean, text?: string) {
     if (!linked) sources.value = { ...sources.value, [srcId]: text !== undefined ? own : stripLinksText(own) };
     delete copy.derivation;
     delete copy.agreeFrom;
+    delete copy.agreeReport;
     if (copy.agree) copy.agree = { ...copy.agree };
     if (copy.lexical) copy.lexical = { ...copy.lexical, entryId: 'l' + newId() };
     delete copy.lexicon;
@@ -858,6 +862,7 @@ interface TreeSnap {
   agree?: Partial<AgreeSettings>;
   derivation?: TreeEntry['derivation'];
   agreeFrom?: TreeEntry['agreeFrom'];
+  agreeReport?: TreeEntry['agreeReport'];
 }
 
 export interface Snapshot {
@@ -931,9 +936,9 @@ export function snapshot(full = false): Snapshot {
   const snap: Snapshot = { s: source.value, ...diffs(build.value, style.value) };
   const canvasOwn = diffs(canvasSettings.value.build, canvasSettings.value.style);
   const agreeDiff = diff(canvasAgreeSettings.value, defaultAgreeSettings);
-  if (full || trees.value.length > 1 || canvasOwn.b || canvasOwn.st || nanosyntaxEnabled.value || agreeEnabled.value || Object.keys(agreeDiff).length > 0 || treeGroups.value.length || canvasLexicon.value.length || trees.value.some((e) => e.lexicon?.length || e.lexical || e.nanosyntax || e.agree || e.agreeFrom) || derivationGroups.value.length || canvasNanosyntaxOptions.value.hideLowerCopies || canvasNanosyntaxOptions.value.algorithm !== 'caha2025') {
+  if (full || trees.value.length > 1 || canvasOwn.b || canvasOwn.st || nanosyntaxEnabled.value || agreeEnabled.value || Object.keys(agreeDiff).length > 0 || treeGroups.value.length || canvasLexicon.value.length || trees.value.some((e) => e.lexicon?.length || e.lexical || e.nanosyntax || e.agree || e.agreeFrom || e.agreeReport) || derivationGroups.value.length || canvasNanosyntaxOptions.value.hideLowerCopies || canvasNanosyntaxOptions.value.algorithm !== 'caha2025') {
     snap.w = {
-      trees: trees.value.map((e) => ({ id: e.id, name: e.name, src: e.srcId, x: e.x, y: e.y, lexicon: e.lexicon, lexical: e.lexical, nanosyntax: e.nanosyntax, agree: e.agree, derivation: e.derivation, agreeFrom: e.agreeFrom, ...(e.id === activeId.value ? diffs(build.value, style.value) : diffs(e.build, e.style)) })),
+      trees: trees.value.map((e) => ({ id: e.id, name: e.name, src: e.srcId, x: e.x, y: e.y, lexicon: e.lexicon, lexical: e.lexical, nanosyntax: e.nanosyntax, agree: e.agree, derivation: e.derivation, agreeFrom: e.agreeFrom, agreeReport: e.agreeReport, ...(e.id === activeId.value ? diffs(build.value, style.value) : diffs(e.build, e.style)) })),
       sources: { ...sources.value, [activeTree.value.srcId]: source.value },
       active: activeId.value,
       lexicon: canvasLexicon.value,
@@ -978,6 +983,7 @@ export function restore(snap: Snapshot) {
         agree: e.agree,
         derivation: e.derivation ? { ...e.derivation, title: publishedLabel(e.derivation.title) } : undefined,
         agreeFrom: e.agreeFrom,
+        agreeReport: e.agreeReport,
         x: e.x ?? 0,
         y: e.y ?? 0,
         build: mergeBuild(defaultBuildOptions, e.b),
@@ -1034,10 +1040,197 @@ export function loadExample(ex: Example) {
     return;
   }
   if (ex.agree) {
+    if (ex.agree.pairs?.length) {
+      const entryBuild = mergeBuild(defaultBuildOptions, ex.build);
+      const entryStyle = restoreStyle(ex.style);
+      const newSources: Record<string, string> = {};
+      const builtTrees: TreeEntry[] = [];
+      const groups: TreeGroup[] = [];
+      const pairMeta: { inId: string; outId: string; row: number }[] = [];
+
+      for (const pair of ex.agree.pairs) {
+        const inId = newId();
+        const outId = newId();
+        const inSrcId = newId();
+        const outSrcId = newId();
+        const rawSrc = formatDoc(pair.src);
+        const pairSettings: Partial<AgreeSettings> = {
+          ...(ex.agree.settings ?? {}),
+          ...(pair.settings ?? {}),
+        };
+        const eff = normalizeAgreeSettings(pairSettings);
+        const res = runAgree(rawSrc, eff, entryBuild);
+        newSources[inSrcId] = rawSrc;
+        newSources[outSrcId] = res.ok ? res.derivedSource : rawSrc;
+
+        builtTrees.push({
+          id: inId,
+          srcId: inSrcId,
+          name: pair.inputName ?? 'Input',
+          build: { ...entryBuild },
+          style: { ...entryStyle },
+          x: 0,
+          y: 0,
+          ...(Object.keys(pairSettings).length > 0 ? { agree: pairSettings } : {}),
+        });
+        builtTrees.push({
+          id: outId,
+          srcId: outSrcId,
+          name: pair.derivedName ?? 'Agreed',
+          build: { ...entryBuild },
+          style: { ...entryStyle },
+          x: 0,
+          y: 0,
+          agreeFrom: { sourceId: inId },
+          agreeReport: toAgreeReport(res),
+        });
+        groups.push({ id: 'group' + newId(), name: pair.group, members: [inId, outId] });
+        pairMeta.push({ inId, outId, row: pair.row ?? 0 });
+      }
+
+      const picked = builtTrees[1] ?? builtTrees[0];
+      batch(() => {
+        clearExampleBack();
+        canvasAgreeSettings.value = defaultAgreeSettings;
+        derivationGroups.value = [];
+        canvasLexicon.value = [];
+        treeGroups.value = groups;
+        sources.value = newSources;
+        trees.value = builtTrees;
+        activeId.value = picked.id;
+        source.value = newSources[picked.srcId] ?? '';
+        build.value = picked.build;
+        style.value = picked.style;
+        selection.value = null;
+        relationOf.value = null;
+        lastAgreeReport.value = null;
+        agreeEnabled.value = true;
+        sideTab.value = 'agree';
+        rightPanelOpen.value = true;
+        currentName.value = null;
+      });
+
+      // Lay out grouped (Input + Agreed) pairs row by row with generous room for TreeGroup frames
+      const innerGap = 36;
+      const groupGapX = 72;
+      const groupGapY = 148;
+      const rowKeys = [...new Set(pairMeta.map((p) => p.row))].sort((a, b) => a - b);
+      const positions = new Map<string, { x: number; y: number }>();
+      let curY = 0;
+      for (const rk of rowKeys) {
+        const members = pairMeta.filter((p) => p.row === rk);
+        let curX = 0;
+        let maxH = 0;
+        for (const p of members) {
+          const inSz = sheetSize(p.inId);
+          const outSz = sheetSize(p.outId);
+          positions.set(p.inId, { x: Math.round(curX), y: Math.round(curY) });
+          positions.set(p.outId, { x: Math.round(curX + inSz.w + innerGap), y: Math.round(curY) });
+          curX += inSz.w + innerGap + outSz.w + groupGapX;
+          maxH = Math.max(maxH, inSz.h, outSz.h);
+        }
+        curY += maxH + groupGapY;
+      }
+      batch(() => {
+        trees.value = trees.value.map((t) => (positions.has(t.id) ? { ...t, ...positions.get(t.id)! } : t));
+        fitRequest.value++;
+      });
+      return;
+    }
+    if (ex.agree.trees?.length) {
+      const entryBuild = mergeBuild(defaultBuildOptions, ex.build);
+      const entryStyle = restoreStyle(ex.style);
+      const newSources: Record<string, string> = {};
+      const builtTrees: TreeEntry[] = [];
+      const rowOf: number[] = [];
+
+      ex.agree.trees.forEach((item, idx) => {
+        const id = newId();
+        const srcId = newId();
+        const rawSrc = formatDoc(item.src);
+        const rawSettings: Partial<AgreeSettings> = {
+          ...(ex.agree!.settings ?? {}),
+          ...(item.settings ?? {}),
+        };
+        const eff = normalizeAgreeSettings(rawSettings);
+        const res = item.unvalued ? null : runAgree(rawSrc, eff, entryBuild);
+        const code = res?.ok ? res.derivedSource : rawSrc;
+        newSources[srcId] = code;
+        const parentEntry = item.derivedFromIndex !== undefined ? builtTrees[item.derivedFromIndex] : undefined;
+        const hasOwnSettings = !!(item.settings && Object.keys(item.settings).length > 0);
+        builtTrees.push({
+          id,
+          srcId,
+          name: item.name,
+          build: { ...entryBuild },
+          style: { ...entryStyle },
+          x: idx * 360,
+          y: 0,
+          ...(parentEntry
+            ? {
+                ...(hasOwnSettings ? { agree: rawSettings } : {}),
+                agreeFrom: { sourceId: parentEntry.id },
+              }
+            : {
+                ...(Object.keys(rawSettings).length > 0 ? { agree: rawSettings } : {}),
+                ...(!item.unvalued ? { agreeFrom: { inputSource: rawSrc } } : {}),
+              }),
+          ...(res ? { agreeReport: toAgreeReport(res) } : {}),
+        });
+        rowOf.push(item.row ?? 0);
+      });
+
+      const firstDerivedIdx = ex.agree.trees.findIndex((item) => !item.unvalued);
+      const pickIdx = firstDerivedIdx >= 0 ? firstDerivedIdx : 0;
+      const picked = builtTrees[pickIdx];
+
+      batch(() => {
+        clearExampleBack();
+        canvasAgreeSettings.value = defaultAgreeSettings;
+        treeGroups.value = [];
+        sources.value = newSources;
+        trees.value = builtTrees;
+        activeId.value = picked.id;
+        source.value = newSources[picked.srcId] ?? '';
+        build.value = picked.build;
+        style.value = picked.style;
+        selection.value = null;
+        relationOf.value = null;
+        lastAgreeReport.value = null;
+        agreeEnabled.value = true;
+        sideTab.value = 'agree';
+        rightPanelOpen.value = true;
+        currentName.value = null;
+      });
+
+      // Lay out rows neatly using measured sheet sizes
+      const gapX = 56;
+      const gapY = 88;
+      const rowKeys = [...new Set(rowOf)].sort((a, b) => a - b);
+      const positions = new Map<string, { x: number; y: number }>();
+      let curY = 0;
+      for (const rk of rowKeys) {
+        const members = builtTrees.filter((_, i) => rowOf[i] === rk);
+        let curX = 0;
+        let maxH = 0;
+        for (const m of members) {
+          const sz = sheetSize(m.id);
+          positions.set(m.id, { x: Math.round(curX), y: Math.round(curY) });
+          curX += sz.w + gapX;
+          maxH = Math.max(maxH, sz.h);
+        }
+        curY += maxH + gapY;
+      }
+      batch(() => {
+        trees.value = trees.value.map((t) => (positions.has(t.id) ? { ...t, ...positions.get(t.id)! } : t));
+        fitRequest.value++;
+      });
+      return;
+    }
     const src = formatDoc(ex.src);
     restore({ s: src, b: ex.build, st: ex.style });
     agreeEnabled.value = true;
-    if (Object.keys(ex.agree.settings).length > 0) {
+    if (ex.agree.settings && Object.keys(ex.agree.settings).length > 0) {
       setAgreeOptions('tree', ex.agree.settings, activeId.value);
     }
     sideTab.value = 'agree';

@@ -1,6 +1,6 @@
 import { batch } from '@preact/signals';
 import { askOverride } from './ask';
-import { AGREE_PARAM_LABELS, defaultAgreeSettings, normalizeAgreeSettings, runAgree } from './core/agree';
+import { AGREE_PARAM_LABELS, defaultAgreeSettings, normalizeAgreeSettings, runAgree, toAgreeReport } from './core/agree';
 import type { AgreeResult, AgreeSettings } from './core/agree';
 import {
   activateTree,
@@ -137,23 +137,25 @@ function findFreeRightSpot(anchor: TreeEntry): { x: number; y: number } {
 }
 
 /**
- * Run automatic Agree on the active tree (or `targetId`, e.g. the original un-agreed source tree)
- * and create one full independent copy on the canvas with Agree arrows and valued features.
+ * Run automatic Agree on the active tree (or `targetId`, e.g. the original un-agreed source tree,
+ * or an explicit `overrideSource` input) and create one full independent copy on the canvas with
+ * Agree arrows and valued features.
  */
-export function runAgreeOnTree(targetId?: string): AgreeResult | null {
+export function runAgreeOnTree(targetId?: string, overrideSource?: string, settingsOverride?: AgreeSettings): AgreeResult | null {
   const entry = (targetId ? trees.value.find((t) => t.id === targetId) : activeTree.value) ?? activeTree.value;
   if (!entry) return null;
-  const text = entry.id === activeId.value ? source.value : sources.value[entry.srcId] ?? '';
+  const text = overrideSource ?? (entry.id === activeId.value ? source.value : sources.value[entry.srcId] ?? '');
   const entryBuild = entry.id === activeId.value ? build.value : entry.build;
   const entryStyle = entry.id === activeId.value ? style.value : entry.style;
 
-  const result = runAgree(text, normalizeAgreeSettings(effectiveAgreeSettings(entry)), entryBuild);
-  lastAgreeReport.value = result;
+  const result = runAgree(text, settingsOverride ?? normalizeAgreeSettings(effectiveAgreeSettings(entry)), entryBuild);
 
   if (!result.ok) {
+    lastAgreeReport.value = result;
     showToast(result.error ?? 'Could not run Agree on this tree.');
     return result;
   }
+  lastAgreeReport.value = null;
 
   const srcId = newId();
   const id = newId();
@@ -167,7 +169,8 @@ export function runAgreeOnTree(targetId?: string): AgreeResult | null {
     style: { ...entryStyle },
     x: spot.x,
     y: spot.y,
-    agreeFrom: { sourceId: entry.id },
+    agreeFrom: overrideSource ? { inputSource: overrideSource } : { sourceId: entry.id },
+    agreeReport: toAgreeReport(result),
   };
 
   batch(() => {
