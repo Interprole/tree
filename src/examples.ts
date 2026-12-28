@@ -616,4 +616,88 @@ export const examples: Example[] = [
       ],
     },
   },
+  {
+    id: 'agree-probe-activation',
+    title: 'Agree: Probe Activation & Zapotec Blocking (Sichel & Toosarvandani 2025)',
+    note: 'Extended Person geometry [δ] ⊂ [π] ⊂ [ANIM] ⊂ [HUM] ⊂ [ELD]. After G1 activates probe P, G′ may Agree iff G′ ⊆ P; otherwise Agree is blocked with ⊈P. Combines directly with Dependent Case as Agree (2nd goal of T → ACC).',
+    src: `% Lexical DP Blocking (LDB): DP [δ] activates probe, blocking pronoun [δ, π]
+[TP [T#t{uπ: _} carry]
+    [vP [DP#subj{δ} Juana]
+        [v' [v ∅]
+            [VP [V carry]
+                [DP#obj{δ, π} it]]]]]`,
+    agree: {
+      pairs: [
+        {
+          group: 'LDB: *Lexical DP [δ] > Pronoun [δ, π]',
+          inputName: 'Input',
+          derivedName: 'Blocked (⊈P)',
+          row: 0,
+          src: `[TP [T#t{uπ: _} carry]
+    [vP [DP#subj{δ} Juana]
+        [v' [v ∅]
+            [VP [V carry]
+                [DP#obj{δ, π} it]]]]]`,
+          settings: {
+            direction: 'downward',
+            probeModel: 'probe-activation',
+            caseDiscrimination: 'none',
+            locality: 'none',
+          },
+        },
+        {
+          group: 'GCC: 3.HU > 3.AN (convergent, G′ ⊆ P)',
+          inputName: 'Input',
+          derivedName: 'Agreed (2 goals)',
+          row: 0,
+          src: `[TP [T#t{uπ: _} bite]
+    [vP [DP#subj{δ, π, ANIM, HUM} 3.HU]
+        [v' [v ∅]
+            [VP [V bite]
+                [DP#obj{δ, π, ANIM} 3.AN]]]]]`,
+          settings: {
+            direction: 'downward',
+            probeModel: 'probe-activation',
+            caseDiscrimination: 'none',
+            locality: 'none',
+          },
+        },
+        {
+          group: 'GCC: *3.AN > 3.HU (blocked, HUM ∉ P)',
+          inputName: 'Input',
+          derivedName: 'Blocked (⊈P)',
+          row: 1,
+          src: `[TP [T#t{uπ: _} bite]
+    [vP [DP#subj{δ, π, ANIM} 3.AN]
+        [v' [v ∅]
+            [VP [V bite]
+                [DP#obj{δ, π, ANIM, HUM} 3.HU]]]]]`,
+          settings: {
+            direction: 'downward',
+            probeModel: 'probe-activation',
+            caseDiscrimination: 'none',
+            locality: 'none',
+          },
+        },
+        {
+          group: 'Probe Activation + Dependent Case (2nd goal of T → ACC)',
+          inputName: 'Input',
+          derivedName: 'Derived (NOM–ACC)',
+          row: 1,
+          src: `[TP [T#t{uπ: _} bite]
+    [vP [DP#subj{δ, π, ANIM, HUM, uCase: _} 3.HU]
+        [v' [v ∅]
+            [VP [V bite]
+                [DP#obj{δ, π, ANIM, uCase: _} 3.AN]]]]]`,
+          settings: {
+            direction: 'downward',
+            probeModel: 'probe-activation',
+            caseAssignment: 'nom-agree,acc-dep',
+            caseDiscrimination: 'none',
+            locality: 'none',
+          },
+        },
+      ],
+    },
+  },
 ];

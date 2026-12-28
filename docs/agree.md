@@ -49,7 +49,8 @@
 6. **`interpretabilityLink`** (`'dissociated'` default | `'biconditional'`) — Pesetsky & Torrego 2007 vs. Chomsky 2001. *(Глобальные `featureGeometry`, `thirdPersonRep` и `probeGranularity` убраны: онтология определяется самим видом признаков на вершинах в `Edit → Features`.)*
 
 ### 4. Probe & multi-goal
-7. **`probeModel`** (`'single'` default | `'multiple'` | `'interaction-satisfaction'` | `'articulated'`).
+7. **`probeModel`** (`'single'` default | `'multiple'` | `'interaction-satisfaction'` | `'articulated'` | `'probe-activation'`).
+   - `'probe-activation'` (Sichel & Toosarvandani 2025): после первого Agree с целью `G1` зонд активируется набором её признаков (с учётом вложенной геометрии расширенного лица `[δ] ⊂ [π] ⊂ [ANIM] ⊂ [HUM] ⊂ [ELD]` и `[π] ⊂ [PART] ⊂ [SPKR]`). Последующая цель `G′` согласуется только если `G′ ⊆ P`; иначе стрелка помечается как заблокированная (`⊈P`). Сочетается с `featureGluttony`, `plc-participant` и **Dependent Case as Agree** (вторая цель получает зависимый падеж, только если прошла проверку `G′ ⊆ P`).
 8. **`multiProbeBehavior`** (`'independent'` default | `'composite'` | `'ordered-stop'` | `'ordered-pmc'`) — поведение головы с несколькими неозначенными (раздельными) зондами (`uPers`, `uNum`, `uGen`):
    - `'independent'` (Béjar 2003; Preminger 2014): каждый зонд ищет цель независимо;
    - `'composite'` (Coon & Bale 2014; Scott 2021; Deal 2024): объединённый поиск **одной общей цели** (`comp`);
@@ -110,3 +111,4 @@
 5. **Agree: Dependent Case as Agree (Clem & Deal 2024 vs. Poole 2024)** — 3 группы.
 6. **Agree: Downward vs. Upward Agree (Chomsky vs. Zeijlstra)** — 2 группы.
 7. **Agree: Agree as Merge & Defective Goals** — 2 группы: (1) ремердж неозначенного `T[uφ: _]` с полной DP (`form-copy`, сплошная стрелка без `FC`), (2) клитизация дефективной цели `les` на `v` (`copy` + `incorporate`, Roberts 2010; van der Wal 2022; den Dikken & Dékány 2021).
+8. **Agree: Probe Activation & Zapotec Blocking (Sichel & Toosarvandani 2025)** — 4 группы (2×2): LDB (`*DP[δ] > Pron[δ, π]`), GCC (`3.HU > 3.AN` vs. `*3.AN > 3.HU`) и сочетание с Dependent Case as Agree (`2nd goal of T → ACC`).

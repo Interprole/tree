@@ -113,6 +113,7 @@ const REF = {
   oxford2024: { label: 'Oxford 2024', url: 'https://doi.org/10.1162/ling_a_00478' },
   poole2024: { label: 'Poole 2024', url: 'https://doi.org/10.16995/glossa.9894' },
   roberts2024: { label: 'Roberts 2024', url: 'https://doi.org/10.1515/probus-2024-2003' },
+  sichelToosarvandani2025: { label: 'Sichel & Toosarvandani 2025', url: 'https://doi.org/10.1162/ling_a_00517' },
   deal2025: { label: 'Deal 2025', url: 'https://doi.org/10.5070/BF2.48662' },
   brananErlewine2026: { label: 'Branan & Erlewine 2026', url: 'https://doi.org/10.1017/9781108864152' },
   collins2026: { label: 'Collins 2026' },
@@ -489,13 +490,16 @@ export function AgreePanel() {
                 ? [REF.hiraiwa2001]
                 : s.probeModel === 'interaction-satisfaction'
                   ? [REF.deal2024, REF.deal2025]
-                  : [REF.bejarRezac2009, REF.coonKeine2021, REF.hammerly2024]
+                  : s.probeModel === 'probe-activation'
+                    ? [REF.sichelToosarvandani2025]
+                    : [REF.bejarRezac2009, REF.coonKeine2021, REF.hammerly2024]
           }
           options={[
             { value: 'single', label: 'Single goal (stop after first match)' },
             { value: 'multiple', label: 'Multiple Agree (all eligible goals)' },
             { value: 'interaction-satisfaction', label: 'Interaction & Satisfaction (INT / SAT)' },
             { value: 'articulated', label: 'Articulated relativized probe' },
+            { value: 'probe-activation', label: 'Probe Activation (G′ ⊆ P, Sichel & Toosarvandani)' },
           ]}
         />
         <SelectField<MultiProbeBehavior>
@@ -710,7 +714,8 @@ export function AgreePanel() {
             if (cfg.dat === 'dat-dep') pushRef(REF.bakerVinokurova2010);
             if (cfg.hasAnyDep) {
               if (s.multiProbeBehavior === 'ordered-pmc') pushRef(REF.poole2024);
-              if (s.probeModel !== 'single') pushRef(REF.clemDeal2024);
+              if (s.probeModel === 'probe-activation') pushRef(REF.sichelToosarvandani2025);
+              else if (s.probeModel !== 'single') pushRef(REF.clemDeal2024);
               if (s.multiProbeBehavior !== 'ordered-pmc' && s.probeModel === 'single') {
                 pushRef(REF.clemDeal2024);
                 pushRef(REF.poole2024);
@@ -777,9 +782,11 @@ export function AgreePanel() {
                 <p class="hint agree-subhint">
                   {s.multiProbeBehavior === 'ordered-pmc'
                     ? '2nd goal reached via Group 4: Ordered + PMC (Poole 2024).'
-                    : s.probeModel !== 'single'
-                      ? '2nd goal reached via Group 4: multi-goal probe (Clem & Deal 2024).'
-                      : 'Needs a 2nd goal: enable a multi-goal probe (Clem & Deal 2024) or Ordered + PMC (Poole 2024) in Group 4.'}
+                    : s.probeModel === 'probe-activation'
+                      ? '2nd goal reached via Group 4: Probe Activation (Sichel & Toosarvandani 2025) when G′ ⊆ P.'
+                      : s.probeModel !== 'single'
+                        ? '2nd goal reached via Group 4: multi-goal probe (Clem & Deal 2024).'
+                        : 'Needs a 2nd goal: enable a multi-goal probe (Clem & Deal 2024), Probe Activation (Sichel & Toosarvandani 2025), or Ordered + PMC (Poole 2024) in Group 4.'}
                 </p>
               )}
               {!anyActive && (

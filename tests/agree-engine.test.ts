@@ -1136,6 +1136,70 @@ describe('Automatic Agree derivations', () => {
     expect(trees.value[3].agreeReport?.status).toBe('convergent');
     expect(trees.value[3].agreeReport?.agreedCount).toBe(1);
     expect(sources.value[trees.value[3].srcId]).toContain(';to=v');
+
+    // 8. Probe Activation & Zapotec Blocking (Sichel & Toosarvandani 2025) (4 groups = 8 sheets)
+    loadExample(ex('agree-probe-activation'));
+    checkPairsInvariant(4);
+    expect(effectiveAgreeSettings(trees.value[0]).probeModel).toBe('probe-activation');
+    expect(trees.value[1].agreeReport?.agreedCount).toBe(1);
+    expect(sources.value[trees.value[1].srcId]).toContain('⊈P');
+    expect(trees.value[3].agreeReport?.agreedCount).toBe(2);
+    expect(sources.value[trees.value[3].srcId]).not.toContain('⊈P');
+    expect(trees.value[5].agreeReport?.agreedCount).toBe(1);
+    expect(sources.value[trees.value[5].srcId]).toContain('⊈P');
+    expect(trees.value[7].agreeReport?.agreedCount).toBe(2);
+    expect(sources.value[trees.value[7].srcId]).toContain('uCase: NOM');
+    expect(sources.value[trees.value[7].srcId]).toContain('uCase: ACC');
+  });
+
+  test('Probe Activation (Sichel & Toosarvandani 2025) enforces G′ ⊆ P and composes with Dependent Case as Agree & Feature Gluttony', () => {
+    const baseCfg: Partial<AgreeSettings> = {
+      ...defaultAgreeSettings,
+      direction: 'downward',
+      probeModel: 'probe-activation',
+      caseDiscrimination: 'none',
+      locality: 'none',
+    };
+    // LDB: DP[δ] > Pron[δ, π] blocks; Pron[δ, π] > DP[δ] agrees with both
+    const ldbBad = '[TP [T#t{uπ: _} carry] [vP [DP#subj{δ} Juana] [v\' [v ∅] [VP [V carry] [DP#obj{δ, π} it]]]]]';
+    const rLdbBad = runAgree(ldbBad, baseCfg);
+    expect(rLdbBad.agreedCount).toBe(1);
+    expect(rLdbBad.derivedSource).toContain('⊈P');
+    const ldbGood = '[TP [T#t{uπ: _} carry] [vP [DP#subj{δ, π} she] [v\' [v ∅] [VP [V carry] [DP#obj{δ} Juana]]]]]';
+    const rLdbGood = runAgree(ldbGood, baseCfg);
+    expect(rLdbGood.agreedCount).toBe(2);
+    expect(rLdbGood.derivedSource).not.toContain('⊈P');
+
+    // GCC: 3.HU > 3.AN agrees; 3.AN > 3.HU blocks
+    const gccGood = '[TP [T#t{uπ: _} bite] [vP [DP#subj{δ, π, ANIM, HUM, uCase: _} 3.HU] [v\' [v ∅] [VP [V bite] [DP#obj{δ, π, ANIM, uCase: _} 3.AN]]]]]';
+    const gccBad = '[TP [T#t{uπ: _} bite] [vP [DP#subj{δ, π, ANIM, uCase: _} 3.AN] [v\' [v ∅] [VP [V bite] [DP#obj{δ, π, ANIM, HUM, uCase: _} 3.HU]]]]]';
+    expect(runAgree(gccGood, baseCfg).agreedCount).toBe(2);
+    expect(runAgree(gccBad, baseCfg).derivedSource).toContain('⊈P');
+
+    // Dependent Case as Agree: ACC assigned iff G2 passes G′ ⊆ P
+    const dcGood = runAgree(gccGood, { ...baseCfg, caseAssignment: 'nom-agree,acc-dep' });
+    expect(dcGood.derivedSource).toContain('DP#subj{δ, π, ANIM, HUM, uCase: NOM}');
+    expect(dcGood.derivedSource).toContain('DP#obj{δ, π, ANIM, uCase: ACC}');
+    const dcBad = runAgree(gccBad, { ...baseCfg, caseAssignment: 'nom-agree,acc-dep' });
+    expect(dcBad.derivedSource).toContain('DP#subj{δ, π, ANIM, uCase: NOM}');
+    expect(dcBad.derivedSource).not.toContain('uCase: ACC');
+
+    // Cyclic v + erg-dep: 1SG obj > 3SG subj assigns ERG; 3SG obj > 1SG subj blocks
+    const ergOk = '[vP [DP#subj{iφ: 3SG, uCase: _} she] [v\' [v#v{uφ: _} saw] [VP [V saw] [DP#obj{iφ: 1SG, uCase: _} me]]]]';
+    const ergBlk = '[vP [DP#subj{iφ: 1SG, uCase: _} me] [v\' [v#v{uφ: _} saw] [VP [V saw] [DP#obj{iφ: 3SG, uCase: _} her]]]]';
+    expect(runAgree(ergOk, { ...baseCfg, direction: 'cyclic', caseAssignment: 'erg-dep' }).derivedSource).toContain('DP#subj{iφ: 3SG, uCase: ERG}');
+    const rErgBlk = runAgree(ergBlk, { ...baseCfg, direction: 'cyclic', caseAssignment: 'erg-dep' });
+    expect(rErgBlk.derivedSource).not.toContain('uCase: ERG');
+    expect(rErgBlk.derivedSource).toContain('⊈P');
+
+    // Weak PCC + PLC participant + Feature Gluttony
+    const pccBad = '[TP [T#t{uφ: _} aux] [vP [DP#s{iφ: 3SG} him] [v\' [v ∅] [VP [V show] [DP#o{iφ: 1SG} me]]]]]';
+    const rPlc = runAgree(pccBad, { ...baseCfg, personLicensing: 'plc-participant' });
+    expect(rPlc.status).toBe('crashed');
+    expect(rPlc.derivedSource).toContain('*PLC');
+    const rGlut = runAgree(gccGood, { ...baseCfg, featureGluttony: true });
+    expect(rGlut.status).toBe('crashed');
+    expect(rGlut.derivedSource).toContain('*Gluttony');
   });
 
   test('runAgreeOnTree creates isolated per-tree agreeReport without leaking between copies or onto input', () => {

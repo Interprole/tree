@@ -259,8 +259,8 @@ function Tool({ title, icon, text, onClick, disabled, active, danger }: { title:
 
 function getInterpPrefix(attr: string): 'i' | 'u' | null {
   const t = attr.trim();
-  if (/^i([A-ZφΦ]|case|pers|num|gen|phi|wh|neg|foc|class)/i.test(t)) return 'i';
-  if (/^u([A-ZφΦ]|case|pers|num|gen|phi|wh|neg|foc|class)/i.test(t)) return 'u';
+  if (/^i([A-ZφΦπΠδΔ]|case|pers|num|gen|phi|wh|neg|foc|class|anim|hum|eld|delta|pi)/i.test(t)) return 'i';
+  if (/^u([A-ZφΦπΠδΔ]|case|pers|num|gen|phi|wh|neg|foc|class|anim|hum|eld|delta|pi)/i.test(t)) return 'u';
   return null;
 }
 
@@ -431,6 +431,11 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
       { label: '+ uPART∨PL: _', title: 'Add disjunctive articulated probe (Hammerly 2024)', draft: { attr: 'uPART∨PL', valuation: 'unvalued', notation: 'colon' } },
     );
   }
+  if (agree.probeModel === 'probe-activation') {
+    probeChips.push(
+      { label: '+ uπ: _', title: 'Add Extended Person probe (Sichel & Toosarvandani 2025)', draft: { attr: 'uπ', valuation: 'unvalued', notation: 'colon' } },
+    );
+  }
   if (isDissociated || agree.valuationMechanism === 'sharing') {
     probeChips.push({ label: '+ iT: _', title: 'Add interpretable unvalued probe (Pesetsky & Torrego 2007)', draft: { attr: 'iT', valuation: 'unvalued', notation: 'colon' } });
   }
@@ -475,6 +480,15 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
       { label: '+ PART↑', title: 'Add target-side dynamic [PART]↑ (Deal 2025)', draft: { attr: 'PART', valuation: 'unspecified', notation: 'plain', dynamicUp: true } },
       { label: '+ SPKR↑', title: 'Add target-side dynamic [SPKR]↑ (Deal 2025)', draft: { attr: 'SPKR', valuation: 'unspecified', notation: 'plain', dynamicUp: true } },
       { label: '+ PL↑', title: 'Add target-side dynamic [PL]↑ (Deal 2025)', draft: { attr: 'PL', valuation: 'unspecified', notation: 'plain', dynamicUp: true } },
+    );
+  }
+  if (agree.probeModel === 'probe-activation') {
+    goalChips.push(
+      { label: '+ [δ]', title: 'Add nominal [δ] feature (lexical DP, Sichel & Toosarvandani 2025)', draft: { attr: 'δ', valuation: 'unspecified', notation: 'plain' } },
+      { label: '+ [π]', title: 'Add pronominal [π] feature (entails [δ])', draft: { attr: 'π', valuation: 'unspecified', notation: 'plain' } },
+      { label: '+ [ANIM]', title: 'Add animate [ANIM] feature (entails [δ, π])', draft: { attr: 'ANIM', valuation: 'unspecified', notation: 'plain' } },
+      { label: '+ [HUM]', title: 'Add human [HUM] feature (entails [δ, π, ANIM])', draft: { attr: 'HUM', valuation: 'unspecified', notation: 'plain' } },
+      { label: '+ [ELD]', title: 'Add elder [ELD] feature (entails [δ, π, ANIM, HUM])', draft: { attr: 'ELD', valuation: 'unspecified', notation: 'plain' } },
     );
   }
   if (agree.defectiveGoals === 'incorporate') {
@@ -837,7 +851,7 @@ function FeatureEditor({ rawFeatures, disabled, onCommit }: { rawFeatures: strin
         <p>
           <strong>Depends on Agree tab:</strong>{' '}
           <em>Interpretability &amp; valuation</em> shows/hides <code>i</code>/<code>u</code> toggles;{' '}
-          <em>Probe architecture</em> switches <code>INT</code>/<code>SAT</code> + <code>↑</code> (I&amp;S) vs. <code>∧</code>/<code>∨</code> + <code>DEACT</code> (Articulated) and <code>Multi-goal</code>;{' '}
+          <em>Probe architecture</em> switches <code>INT</code>/<code>SAT</code> + <code>↑</code> (I&amp;S) vs. <code>∧</code>/<code>∨</code> + <code>DEACT</code> (Articulated) vs. Extended Person <code>[δ], [π], [ANIM], [HUM], [ELD]</code> (Probe Activation) and <code>Multi-goal</code>;{' '}
           <em>Locality</em> shows <code>⊣XP</code> horizons; <em>Defective goals</em> adds <code>+ CL</code>; Case/Activity settings add Case chips; <em>Agree vs. Move timing</em> adds <code>•F•</code>/<code>•EF•</code>.
         </p>
       </div>

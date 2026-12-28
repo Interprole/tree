@@ -22,7 +22,7 @@ export type BidirectionalPriority = 'down-first' | 'up-first' | 'simultaneous';
 
 export type InterpretabilityLink = 'biconditional' | 'dissociated';
 
-export type ProbeModel = 'single' | 'multiple' | 'interaction-satisfaction' | 'articulated';
+export type ProbeModel = 'single' | 'multiple' | 'interaction-satisfaction' | 'articulated' | 'probe-activation';
 export type MultiProbeBehavior = 'independent' | 'composite' | 'ordered-stop' | 'ordered-pmc';
 export type MultipleConstraints = 'unrestricted' | 'contiguous-matched';
 export const BUILTIN_DYNAMIC_INTERACTION_OPTIONS = ['part', 'spkr', 'pl'] as const;
@@ -612,20 +612,25 @@ function classifyFamily(attr: string): { family: FeatureFamily; interpretable: b
   const trimmed = attr.trim();
   let interpretable = true;
   let core = trimmed;
-  if (/^u(?=[A-ZφΦπΠ]|case|pers|num|gen|phi|wh|neg|foc|class)/i.test(trimmed) && trimmed.length > 1) {
+  if (/^u(?=[A-ZφΦπΠδΔ]|case|pers|num|gen|phi|wh|neg|foc|class|anim|hum|eld|delta|pi)/i.test(trimmed) && trimmed.length > 1) {
     // Wait: avoid stripping leading 'u' from words like 'unmarked' unless clear prefix
-    if (/^u([A-ZφΦ])/.test(trimmed) || /^u(case|pers|num|gen|phi|wh|neg|foc|class)/i.test(trimmed)) {
+    if (/^u([A-ZφΦπΠδΔ])/.test(trimmed) || /^u(case|pers|num|gen|phi|wh|neg|foc|class|anim|hum|eld|delta|pi)/i.test(trimmed)) {
       interpretable = false;
       core = trimmed.slice(1);
     }
-  } else if (/^i([A-ZφΦ])/.test(trimmed) || /^i(case|pers|num|gen|phi|wh|neg|foc|class)/i.test(trimmed)) {
+  } else if (/^i([A-ZφΦπΠδΔ])/.test(trimmed) || /^i(case|pers|num|gen|phi|wh|neg|foc|class|anim|hum|eld|delta|pi)/i.test(trimmed)) {
     interpretable = true;
     core = trimmed.slice(1);
   }
   const low = core.toLowerCase();
   if (low === 'φ' || low === 'phi') return { family: 'phi', interpretable, normAttr: 'phi' };
-  if (low === 'pers' || low === 'person' || low === 'part' || low === 'participant' || low === 'spkr' || low === 'speaker' || low === 'auth' || low === 'author' || low === 'addr' || low === 'addressee' || low === 'π') {
-    return { family: 'person', interpretable, normAttr: low === 'π' ? 'person' : low };
+  if (low === 'δ' || low === 'delta') return { family: 'person', interpretable, normAttr: 'delta' };
+  if (low === 'π' || low === 'pi') return { family: 'person', interpretable, normAttr: 'pi' };
+  if (low === 'anim' || low === 'animate') return { family: 'person', interpretable, normAttr: 'anim' };
+  if (low === 'hum' || low === 'human') return { family: 'person', interpretable, normAttr: 'hum' };
+  if (low === 'eld' || low === 'elder') return { family: 'person', interpretable, normAttr: 'eld' };
+  if (low === 'pers' || low === 'person' || low === 'part' || low === 'participant' || low === 'spkr' || low === 'speaker' || low === 'auth' || low === 'author' || low === 'addr' || low === 'addressee') {
+    return { family: 'person', interpretable, normAttr: low };
   }
   if (low === 'num' || low === 'number' || low === 'pl' || low === 'plural' || low === 'sg' || low === 'du' || low === 'aug' || low === '#') {
     return { family: 'number', interpretable, normAttr: low === '#' ? 'number' : low };
@@ -731,13 +736,23 @@ function parseAgreeFeat(spec: DFeature, index: number): ParsedAgreeFeat {
   let caseVal: string | undefined;
   let caseTier: CaseTier | undefined;
 
-  // Recognize plain privative φ-features (e.g. `φ`, `PART`, `SPKR`, `PL`) as valued interpretable goals
-  const hasUOrI = /^u([A-ZφΦ]|case|pers|num|gen|phi|wh|neg|foc|class)/i.test(cleanAttr) || /^i([A-ZφΦ]|case|pers|num|gen|phi|wh|neg|foc|class)/i.test(cleanAttr);
+  // Recognize plain privative φ-features (e.g. `φ`, `PART`, `SPKR`, `PL`, and Extended Person `δ`, `π`, `ANIM`, `HUM`, `ELD`) as valued interpretable goals
+  const hasUOrI = /^u([A-ZφΦπΠδΔ]|case|pers|num|gen|phi|wh|neg|foc|class|anim|hum|eld|delta|pi)/i.test(cleanAttr) || /^i([A-ZφΦπΠδΔ]|case|pers|num|gen|phi|wh|neg|foc|class|anim|hum|eld|delta|pi)/i.test(cleanAttr);
   if (!valued && spec.valuation === 'unspecified' && !hasUOrI) {
     if (normAttr === 'spkr' || normAttr === 'speaker' || normAttr === 'auth' || normAttr === 'author') {
       valued = true; person = 1; value = '1';
     } else if (normAttr === 'part' || normAttr === 'participant' || normAttr === 'addr' || normAttr === 'addressee') {
       valued = true; person = 2; value = '2';
+    } else if (normAttr === 'delta') {
+      valued = true; person = 3; value = 'δ';
+    } else if (normAttr === 'pi') {
+      valued = true; person = 3; value = 'π';
+    } else if (normAttr === 'anim') {
+      valued = true; person = 3; value = 'ANIM';
+    } else if (normAttr === 'hum') {
+      valued = true; person = 3; value = 'HUM';
+    } else if (normAttr === 'eld') {
+      valued = true; person = 3; value = 'ELD';
     } else if (normAttr === 'phi') {
       valued = true; person = 3; value = '3';
     } else if (normAttr === 'pl' || normAttr === 'plural') {
@@ -1139,7 +1154,7 @@ function extractPhiFromState(g: NodeState, _s?: AgreeSettings): { person?: 1 | 2
     if (f.spec.valuation === 'unspecified' && f.spec.notation === 'plain') {
       if (f.person === 1) hasPrivativeSpkr = true;
       else if (f.person === 2) hasPrivativePart = true;
-      else if (f.family === 'phi' && f.person === 3) hasBarePhi = true;
+      else if ((f.family === 'phi' || f.family === 'person') && f.person === 3) hasBarePhi = true;
     } else if (f.person !== undefined) {
       out.person = f.person;
     }
@@ -1164,6 +1179,110 @@ function extractPhiFromState(g: NodeState, _s?: AgreeSettings): { person?: 1 | 2
 
 function hasAnyPhiFeature(g: NodeState): boolean {
   return g.feats.some((f) => f.family === 'phi' || f.family === 'person' || f.family === 'number' || f.family === 'gender');
+}
+
+/** Entailed featural footprint for Probe Activation (Sichel & Toosarvandani 2025 §3–4). */
+function goalActivationFeatures(g: NodeState, pf: ParsedAgreeFeat, s: AgreeSettings): Set<string> {
+  const out = new Set<string>();
+  const addPerson = (p: 1 | 2 | 3) => {
+    out.add('δ');
+    out.add('π');
+    if (p === 2) out.add('PART');
+    else if (p === 1) {
+      out.add('PART');
+      out.add('SPKR');
+    }
+  };
+  for (const f of g.feats) {
+    if (!f.valued) continue;
+    if (f.spec.notation === 'sign' && f.value === '-') continue;
+    const na = f.normAttr;
+    if (na === 'delta') {
+      out.add('δ');
+    } else if (na === 'pi') {
+      out.add('δ');
+      out.add('π');
+    } else if (na === 'anim') {
+      out.add('δ');
+      out.add('π');
+      out.add('ANIM');
+    } else if (na === 'hum') {
+      out.add('δ');
+      out.add('π');
+      out.add('ANIM');
+      out.add('HUM');
+    } else if (na === 'eld') {
+      out.add('δ');
+      out.add('π');
+      out.add('ANIM');
+      out.add('HUM');
+      out.add('ELD');
+    } else if (na === 'spkr' || na === 'speaker' || na === 'auth' || na === 'author') {
+      addPerson(1);
+    } else if (na === 'part' || na === 'participant') {
+      addPerson(2);
+    } else if (na === 'addr' || na === 'addressee') {
+      out.add('δ');
+      out.add('π');
+      out.add('PART');
+      out.add('ADDR');
+    } else if (f.family === 'phi' || f.family === 'person') {
+      if (f.person) addPerson(f.person);
+    }
+    if ((pf.family === 'phi' || pf.family === 'number') && (f.family === 'phi' || f.family === 'number')) {
+      if (f.number === 'PL') out.add('PL');
+      else if (f.number === 'DU') out.add('DU');
+    }
+    if ((pf.family === 'phi' || pf.family === 'gender') && f.gender) {
+      out.add(f.gender.toUpperCase());
+    }
+    if (pf.family === 'other' && f.family === 'other' && f.normAttr === pf.normAttr) {
+      out.add(f.value ?? f.normAttr.toUpperCase());
+    }
+  }
+  const comps = extractPhiFromState(g, s);
+  if (out.size === 0 && (pf.family === 'phi' || pf.family === 'person')) {
+    if (comps.person) addPerson(comps.person);
+  }
+  if (out.size === 0 && (pf.family === 'phi' || pf.family === 'number') && comps.number === 'PL') {
+    out.add('PL');
+  }
+  return out;
+}
+
+/** Most specific Extended Person label when a goal uses privative δ/π/ANIM/HUM/ELD features. */
+function extendedPersonLabel(g: NodeState): string | undefined {
+  let hasExt = false;
+  let hasSpkr = false;
+  let hasPart = false;
+  let hasEld = false;
+  let hasHum = false;
+  let hasAnim = false;
+  let hasPi = false;
+  let hasDelta = false;
+  for (const f of g.feats) {
+    if (!f.valued) continue;
+    if (f.spec.valuation === 'unspecified' && f.spec.notation === 'plain') {
+      if (f.normAttr === 'delta') { hasExt = true; hasDelta = true; }
+      else if (f.normAttr === 'pi') { hasExt = true; hasPi = true; }
+      else if (f.normAttr === 'anim') { hasExt = true; hasAnim = true; }
+      else if (f.normAttr === 'hum') { hasExt = true; hasHum = true; }
+      else if (f.normAttr === 'eld') { hasExt = true; hasEld = true; }
+      else if (f.normAttr === 'spkr' || f.normAttr === 'speaker' || f.normAttr === 'auth' || f.normAttr === 'author') hasSpkr = true;
+      else if (f.normAttr === 'part' || f.normAttr === 'participant' || f.normAttr === 'addr' || f.normAttr === 'addressee') hasPart = true;
+    } else if (f.family === 'phi' && f.spec.valuation === 'valued') {
+      return undefined;
+    }
+  }
+  if (!hasExt) return undefined;
+  if (hasSpkr) return '1';
+  if (hasPart) return '2';
+  if (hasEld) return '3.ELD';
+  if (hasHum) return '3.HUM';
+  if (hasAnim) return '3.ANIM';
+  if (hasPi) return 'π';
+  if (hasDelta) return 'δ';
+  return undefined;
 }
 
 function satisfiesSat(g: NodeState, satTokens: string[], s: AgreeSettings): boolean {
@@ -2176,6 +2295,8 @@ export function runAgree(
     let activeIntSpec: string[] | undefined = pf.intSpec;
     const dynamicUpdates: string[] = [];
     let satHaltedBefore: DNode[] = [];
+    let activatedFootprint: Set<string> | undefined;
+    const activationBlocked: { node: DNode; extra: string[] }[] = [];
     const pmcIgnored = s.multiProbeBehavior === 'ordered-pmc' ? pmcIgnoredByHead.get(pNode) : undefined;
 
     for (let candIdx = 0; candIdx < cands.length; candIdx++) {
@@ -2468,6 +2589,26 @@ export function runAgree(
         continue;
       }
 
+      // Probe Activation (Sichel & Toosarvandani 2025 §4, ex. 47ii): after G1 activates P,
+      // subsequent goal G′ may Agree iff G′ ⊆ P (no unlicensed extra features).
+      if (s.probeModel === 'probe-activation') {
+        const candFeats = goalActivationFeatures(gState, pf, s);
+        if (!activatedFootprint) {
+          activatedFootprint = candFeats;
+          if (cand.chainRef) seenChains.add(cand.chainRef.id);
+          matchedGoals.push({ node: cand, state: gState, feat: matchFeat });
+          continue;
+        }
+        const extra = [...candFeats].filter((f) => !activatedFootprint!.has(f));
+        if (extra.length > 0) {
+          activationBlocked.push({ node: cand, extra });
+          continue;
+        }
+        if (cand.chainRef) seenChains.add(cand.chainRef.id);
+        matchedGoals.push({ node: cand, state: gState, feat: matchFeat });
+        continue;
+      }
+
       if (cand.chainRef) seenChains.add(cand.chainRef.id);
       matchedGoals.push({ node: cand, state: gState, feat: matchFeat });
 
@@ -2672,6 +2813,8 @@ export function runAgree(
 
     const formatGoalVal = (mg: (typeof nonShared)[number]): string => {
       if (pf.family === 'person') {
+        const ext = extendedPersonLabel(mg.state);
+        if (ext) return ext;
         const p = extractPhiFromState(mg.state, s).person;
         return p ? String(p) : mg.feat.value ?? '3';
       }
@@ -2682,6 +2825,8 @@ export function runAgree(
         return mg.resolvedVal ?? extractPhiFromState(mg.state, s).gender ?? mg.feat.value ?? 'M';
       }
       if (pf.family === 'phi') {
+        const ext = extendedPersonLabel(mg.state);
+        if (ext) return ext;
         const comps = extractPhiFromState(mg.state, s);
         const hasComps = comps.person !== undefined || comps.number !== undefined || comps.gender !== undefined;
         return mg.resolvedVal ?? (hasComps ? phiValueString(comps, mg.feat.value) : mg.feat.value ?? '3SG');
@@ -2763,7 +2908,11 @@ export function runAgree(
     }
 
     if (nonShared.length >= 2 && s.featureGluttony) {
-      const vals = new Set(nonShared.map((mg) => mg.resolvedVal ?? phiValueString(extractPhiFromState(mg.state, s), mg.feat.value)));
+      const vals = new Set(
+        nonShared.map(
+          (mg) => mg.resolvedVal ?? extendedPersonLabel(mg.state) ?? phiValueString(extractPhiFromState(mg.state, s), mg.feat.value),
+        ),
+      );
       if (vals.size >= 2) {
         for (const mg of nonShared) addArrow(pNode, mg.node, true);
         addNodeNote(pState, '*Gluttony');
@@ -2847,10 +2996,14 @@ export function runAgree(
               assignDependentCaseToGoal(pNode, firstGoal, mg.state, 'Ordered probe stack + PMC (Poole 2024)');
             }
           } else if (nonShared.length >= 2) {
-            // Multi-goal single probe (Clem & Deal 2024): transitive goal flagging on 2nd+ goal
+            // Multi-goal single probe (Clem & Deal 2024 or Sichel & Toosarvandani 2025 Probe Activation): 2nd+ goal
             const firstGoal = nonShared[0].node;
+            const depReason =
+              s.probeModel === 'probe-activation'
+                ? 'Probe Activation (Sichel & Toosarvandani 2025) + Dependent Case as Agree'
+                : 'Transitive goal flagging (Clem & Deal 2024)';
             for (const mg of nonShared.slice(1)) {
-              assignDependentCaseToGoal(pNode, firstGoal, mg.state, 'Transitive goal flagging (Clem & Deal 2024)');
+              assignDependentCaseToGoal(pNode, firstGoal, mg.state, depReason);
             }
           } else if (
             nonShared.length === 1 &&
@@ -2889,6 +3042,18 @@ export function runAgree(
           }
         }
         headAgreedGoals.set(pNode, [...prevGoals, ...nonShared.map((m) => m.node)]);
+      }
+      if (activationBlocked.length && activatedFootprint) {
+        for (const blk of activationBlocked) {
+          addArrow(pNode, blk.node, true, '⊈P');
+          steps.push({
+            probe: nodeTag(pNode),
+            feature: featLabel,
+            goal: nodeTag(blk.node),
+            outcome: 'failed',
+            detail: `Probe Activation blocked (Sichel & Toosarvandani 2025): goal bears [${blk.extra.join(', ')}] ∉ activated footprint [${[...activatedFootprint].join(', ')}]`,
+          });
+        }
       }
       if (s.valuationMechanism === 'sharing') {
         let idx = pf.shareIndex ?? nonShared[0].feat.shareIndex ?? nextShareIdx++;
