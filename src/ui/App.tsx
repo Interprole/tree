@@ -25,6 +25,7 @@ import { TreeAssignmentDialogs } from './TreeAssignmentDialogs';
 import { agreeEnabled, codeSelection, focusTreeRequest, nanosyntaxEnabled, rightPanelOpen, toggleAgree, toggleNanosyntax, treeTargetPick, visibleTrees } from '../state';
 import { autoSaveFile, canWriteFiles, ensureFolderAccess, fileHandle, fileName, loadFile, openFromDisk, saveToDisk, unsaved } from '../files';
 import { CustomizePanel } from './CustomizePanel';
+import { HolidayOverlay } from './HolidayOverlay';
 
 function useTheme() {
   useSignalEffect(() => {
@@ -723,6 +724,7 @@ export function App() {
           {toast.value.text}
         </div>
       )}
+      <HolidayOverlay />
     </div>
   );
 }
